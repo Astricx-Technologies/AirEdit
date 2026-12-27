@@ -38,10 +38,16 @@ jobs:
           $cmd = (Get-Item 'HKCU:\Software\Classes\Applications\AirEdit.exe\shell\open\command').GetValue('')
           if ($cmd -ne ('"' + $app + '" -- "%1"')) { throw 'Unexpected Open With command' }
           if (!(Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\AirEdit.lnk")) { throw 'Missing shortcut' }
-          python scripts/check-cli.py "$app"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Report the three parts of the full-session check independently.
+          $script = Get-Content -Raw -Encoding utf8 scripts/check-cli.py
+          $test = '    assert run.returncode == 2 and b"--new-window" in run.stderr'
+          $log = '    print("Full session", run.returncode, "preserved", state.read_bytes() == full, "stderr", run.stderr[:300], "stdout", run.stdout[:100], flush=True)'
+          if (!$script.Contains($test)) { throw 'Missing full-session check' }
+          $script.Replace($test, $log + "`n" + $test) | Set-Content -Encoding utf8 scripts/check-cli-report.py
+          python scripts/check-cli-report.py "$app"
+          $cliResult = $LASTEXITCODE
           python scripts/check-launcher.py "$app"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $launcherResult = $LASTEXITCODE
           if ((Start-Process "$dir\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru).ExitCode -ne 0) { throw 'Uninstall failed' }
           # NSIS starts its uninstaller in a temporary directory.
           for ($i=0; $i -lt 40; $i++) {
@@ -49,4 +55,6 @@ jobs:
             Start-Sleep -Milliseconds 250
           }
           if ((Test-Path $app) -or (Test-Path 'HKCU:\Software\Classes\Applications\AirEdit.exe')) { throw 'Incomplete uninstall' }
+          Write-Host 'Checked installer, hash, Start Menu and uninstallation'
+          if ($cliResult -ne 0 -or $launcherResult -ne 0) { throw 'Application checks failed' }
           Write-Host 'PASS installer, installed executable, Start menu, Open With, recovery and uninstall'
