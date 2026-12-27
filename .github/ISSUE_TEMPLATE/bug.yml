@@ -1,0 +1,27 @@
+name: Bug report
+description: Report an editing, display, installation or performance problem.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: "Keep private data out of issues. For vulnerabilities, use the [security policy](https://github.com/Astricx-Technologies/AirEdit/blob/main/SECURITY.md)."
+  - type: input
+    id: environment
+    attributes:
+      label: AirEdit version, operating system and CPU
+      placeholder: e.g. 1.0.0, Windows 11 x64
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce with a small example
+      description: Include the file type, approximate size and encoding if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and actual results
+    validations:
+      required: true

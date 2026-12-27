@@ -1,0 +1,84 @@
+[package]
+name = "airedit"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.89"
+description = "A compact desktop text editor for macOS, Windows, and Linux"
+license = "MIT"
+
+[features]
+# Native test events and backing-scale client captures, for local development only.
+desktop-qa = [
+    "objc2-app-kit/objc2-core-foundation", "objc2-app-kit/NSMenu", "objc2-app-kit/NSMenuItem",
+    "objc2-app-kit/NSGraphicsContext", "objc2-app-kit/NSEvent", "objc2-app-kit/libc",
+    "objc2-app-kit/NSBitmapImageRep", "objc2-app-kit/NSImageRep",
+]
+
+[dependencies]
+airedit-records = { path = "crates/records" }
+base64 = "=0.22.1"
+encoding_rs = "0.8"
+fltk = "=1.5.23"
+fltk-sys = "=1.5.23"
+ignore = "0.4"
+global-hotkey = { version = "=0.7.0", default-features = false }
+libc = "0.2"
+memchr = "2"
+unicode-segmentation = "1.14"
+notify = "=8.2.0"
+quick-xml = "=0.42.0"
+regex = "1"
+regex-syntax = "0.8"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "=0.10.9"
+similar = "=2.7.0"
+sqlformat = "=0.5.0"
+syntect = { version = "5", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
+tempfile = "3"
+time = { version = "=0.3.44", features = ["formatting", "parsing"] }
+tree-sitter = "=0.25.10"
+tree-sitter-json = "=0.24.8"
+tree-sitter-rust = "=0.24.0"
+semver = { version = "1.0", default-features = false, features = ["std"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSRange", "NSLocale"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSRunningApplication", "NSWorkspace", "NSSpellChecker", "NSWindow", "NSResponder", "NSAppearance", "NSColorSpace", "NSView", "NSAccessibility", "NSAccessibilityConstants", "NSAccessibilityProtocols"] }
+
+[target.'cfg(unix)'.dependencies]
+# Already locked through tempfile. Pin creation to a directory handle.
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = "0.13.1"
+
+[build-dependencies]
+cc = "1"
+find-msvc-tools = "=0.1.18"
+
+# The native widget library counts each byte when attaching a text buffer.
+# Keep these scans optimized while debugging the editor itself.
+[profile.dev.package.fltk-sys]
+opt-level = 2
+
+# The session reader handles escaped, multi-megabyte drafts before the
+# first window appears. Keep the codecs fast while debugging the UI.
+[profile.dev.package.serde_json]
+opt-level = 2
+
+[profile.dev.package.encoding_rs]
+opt-level = 2
+
+# Keep the bounded record packing pass vectorized in desktop debug tests.
+[profile.dev.package.airedit-records]
+opt-level = 2
+
+[profile.dev.package.memchr]
+opt-level = 2
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = true

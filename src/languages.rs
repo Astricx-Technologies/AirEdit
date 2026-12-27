@@ -1,0 +1,274 @@
+mod comments;
+mod editing;
+
+use crate::icons::FileIcon;
+pub(crate) use editing::Insertion;
+
+pub struct Language {
+    pub name: &'static str,
+    pub grammar: &'static str,
+    pub extensions: &'static [&'static str],
+    pub filenames: &'static [&'static str],
+    pub icon: FileIcon,
+    pub comment: Option<&'static str>,
+}
+
+impl Language {
+    /// Keep dialects distinct in session-only server bindings and didOpen.
+    pub fn server_id(&self, name: &str) -> String {
+        let ext = name
+            .rsplit_once('.')
+            .map(|(_, ext)| ext.to_ascii_lowercase())
+            .unwrap_or_default();
+        match (self.name, ext.as_str()) {
+            ("Plain Text", _) => "plaintext",
+            ("Bash", _) => "shellscript",
+            ("C++", _) => "cpp",
+            ("C#", _) => "csharp",
+            ("CSS", "scss") => "scss",
+            ("CSS", "less") => "less",
+            ("JavaScript", "jsx") => "javascriptreact",
+            ("TypeScript", "tsx") => "typescriptreact",
+            ("JSON", "jsonc") => "jsonc",
+            ("JSON", "jsonl" | "ndjson") => "jsonl",
+            ("XML", "xsl" | "xslt") => "xsl",
+            ("PL/SQL", _) => "plsql",
+            _ => return self.name.to_ascii_lowercase(),
+        }
+        .into()
+    }
+
+    /// Use only built-in, single-document formatters. Pretty-printing a
+    /// newline-delimited record would change its file format.
+    pub fn formatter(&self, filename: &str) -> Option<crate::tools::Tool> {
+        use crate::tools::Tool;
+        match self.name {
+            "JSON"
+                if !filename.rsplit_once('.').is_some_and(|(_, ext)| {
+                    ["jsonl", "ndjson", "jsonc"]
+                        .iter()
+                        .any(|e| ext.eq_ignore_ascii_case(e))
+                }) =>
+            {
+                Some(Tool::JsonFormat)
+            }
+            "SQL" => Some(Tool::SqlFormat),
+            "XML" => Some(Tool::XmlFormat),
+            _ => None,
+        }
+    }
+}
+
+macro_rules! language {
+    ($name:literal, $grammar:literal, $icon:ident, $comment:expr, [$($ext:literal),*], [$($file:literal),*]) => {
+        Language { name: $name, grammar: $grammar, extensions: &[$($ext),*],
+            filenames: &[$($file),*], icon: FileIcon::$icon, comment: $comment }
+    };
+}
+
+pub static ALL: &[Language] = &[
+    language!("Plain Text", "Plain Text", Document, None, ["txt"], []),
+    language!(
+        "Bash",
+        "Shell-Unix-Generic",
+        Shell,
+        Some("#"),
+        ["sh", "bash", "zsh", "fish"],
+        [".bashrc", ".bash_profile", ".zshrc", ".zprofile"]
+    ),
+    language!("C", "C", C, Some("//"), ["c", "h"], []),
+    language!(
+        "C++",
+        "C++",
+        Cpp,
+        Some("//"),
+        ["cc", "cpp", "cxx", "hpp", "hh", "hxx"],
+        []
+    ),
+    language!("C#", "C#", CSharp, Some("//"), ["cs"], []),
+    language!("CSS", "CSS", Css, None, ["css", "scss", "sass", "less"], []),
+    language!(
+        "Dockerfile",
+        "Dockerfile",
+        Docker,
+        Some("#"),
+        ["dockerfile"],
+        ["dockerfile", "containerfile"]
+    ),
+    language!("Go", "Go", Go, Some("//"), ["go"], []),
+    language!(
+        "Gradle",
+        "Groovy",
+        Gradle,
+        Some("//"),
+        ["gradle"],
+        ["build.gradle.kts", "settings.gradle.kts"]
+    ),
+    language!(
+        "Groovy",
+        "Groovy",
+        Groovy,
+        Some("//"),
+        ["groovy", "gvy"],
+        ["jenkinsfile"]
+    ),
+    language!("HTML", "HTML", Html, None, ["html", "htm", "xhtml"], []),
+    language!("Java", "Java", Java, Some("//"), ["java"], []),
+    language!(
+        "JavaScript",
+        "JavaScript",
+        JavaScript,
+        Some("//"),
+        ["js", "mjs", "cjs", "jsx"],
+        []
+    ),
+    language!(
+        "JSON",
+        "JSON",
+        Json,
+        None,
+        ["json", "jsonc", "jsonl", "ndjson"],
+        []
+    ),
+    language!(
+        "JSP",
+        "Java Server Page (JSP)",
+        Jsp,
+        None,
+        ["jsp", "jspx"],
+        []
+    ),
+    language!("Kotlin", "Kotlin", Kotlin, Some("//"), ["kt", "kts"], []),
+    language!("Log", "Plain Text", Log, None, ["log", "stacktrace"], []),
+    language!("Lua", "Lua", Lua, Some("--"), ["lua"], []),
+    language!(
+        "Makefile",
+        "Makefile",
+        Make,
+        Some("#"),
+        ["mk"],
+        ["makefile", "gnumakefile"]
+    ),
+    language!(
+        "Markdown",
+        "Markdown",
+        Markdown,
+        None,
+        ["md", "markdown", "mdx"],
+        []
+    ),
+    language!("Perl", "Perl", Perl, Some("#"), ["pl", "pm"], []),
+    language!("PHP", "PHP", Php, Some("//"), ["php", "phtml"], []),
+    language!(
+        "PL/SQL",
+        "SQL",
+        Database,
+        Some("--"),
+        ["pls", "pks", "pkb", "plsql"],
+        []
+    ),
+    language!(
+        "PowerShell",
+        "PowerShell",
+        PowerShell,
+        Some("#"),
+        ["ps1", "psm1", "psd1"],
+        []
+    ),
+    language!(
+        "Python",
+        "Python",
+        Python,
+        Some("#"),
+        ["py", "pyw", "pyi"],
+        []
+    ),
+    language!(
+        "Ruby",
+        "Ruby",
+        Ruby,
+        Some("#"),
+        ["rb"],
+        ["gemfile", "rakefile"]
+    ),
+    language!("Rust", "Rust", Rust, Some("//"), ["rs"], []),
+    language!("Scala", "Scala", Scala, Some("//"), ["scala", "sbt"], []),
+    language!("SQL", "SQL", Database, Some("--"), ["sql", "psql"], []),
+    language!("Swift", "Swift", Swift, Some("//"), ["swift"], []),
+    language!("TOML", "", Toml, Some("#"), ["toml"], []),
+    language!(
+        "TypeScript",
+        "TypeScript",
+        TypeScript,
+        Some("//"),
+        ["ts", "tsx", "mts", "cts"],
+        []
+    ),
+    language!(
+        "XML",
+        "XML",
+        Xml,
+        None,
+        ["xml", "xsd", "xsl", "xslt", "svg"],
+        []
+    ),
+    language!("YAML", "YAML", Yaml, Some("#"), ["yml", "yaml"], []),
+];
+
+pub fn detect(filename: &str) -> &'static Language {
+    let lower = filename.to_ascii_lowercase();
+    let (stem, extension) = lower.rsplit_once('.').unwrap_or((&lower, ""));
+    ALL.iter()
+        .find(|language| {
+            language.filenames.contains(&lower.as_str())
+                || matches!(language.name, "Dockerfile" | "Makefile")
+                    && language.filenames.contains(&stem)
+        })
+        .or_else(|| {
+            ALL.iter()
+                .find(|language| language.extensions.contains(&extension))
+        })
+        .unwrap_or(&ALL[0])
+}
+
+pub fn named(name: &str) -> Option<&'static Language> {
+    if name == "Shell-Unix-Generic" {
+        return ALL.iter().find(|language| language.name == "Bash");
+    }
+    ALL.iter().find(|language| language.name == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_ids_follow_language_and_dialect_including_manual_override() {
+        for (file, id) in [
+            ("App.JSX", "javascriptreact"),
+            ("App.tsx", "typescriptreact"),
+            ("Cargo.toml", "toml"),
+            ("launch.jsonc", "jsonc"),
+            ("logs.ndjson", "jsonl"),
+            ("setup.sh", "shellscript"),
+            ("readme.txt", "plaintext"),
+            ("a.h", "c"),
+            ("base.scss", "scss"),
+            ("hello.cs", "csharp"),
+            ("hello.cpp", "cpp"),
+        ] {
+            assert_eq!(detect(file).server_id(file), id);
+        }
+        assert_eq!(named("Python").unwrap().server_id("App.tsx"), "python");
+    }
+
+    #[test]
+    fn recognizes_language_and_comment_rules() {
+        assert_eq!(detect("index.JSP").name, "JSP");
+        assert_eq!(detect("schema.PKB").name, "PL/SQL");
+        assert_eq!(detect("build.gradle.kts").name, "Gradle");
+        assert_eq!(detect("Dockerfile.dev").name, "Dockerfile");
+        assert_eq!(detect("lib.rs").comment, Some("//"));
+        assert_eq!(named("Shell-Unix-Generic").unwrap().name, "Bash");
+    }
+}

@@ -1,0 +1,12 @@
+/target/
+/dist/
+# Disposable sample repository from the desktop fixture generator.
+/--help/
+# Original personal desktop screenshots and side-by-side reference sheets stay local.
+/docs/visual/references/
+/docs/visual/comparisons/
+.DS_Store
+__pycache__/
+*.pyc
+.env
+.env.*

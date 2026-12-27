@@ -1,0 +1,15 @@
+{
+  "name": "Harbor",
+  "base": "dark",
+  "colors": {
+    "background": "#101923",
+    "chrome": "#192633",
+    "text": "#E8EEF5",
+    "muted": "#AABCCC",
+    "border": "#354C60",
+    "accent": "#6DB6FF",
+    "selection": "#244663",
+    "active_line": "#192D3F",
+    "find": "#655128"
+  }
+}

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security report
+    url: https://github.com/Astricx-Technologies/AirEdit/blob/main/SECURITY.md
+    about: Find out how to contact maintainers privately.

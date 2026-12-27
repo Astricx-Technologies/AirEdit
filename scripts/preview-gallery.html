@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>AirEdit · {{PLATFORM}} preview</title>
+<link rel="icon" type="image/png" href="<!-- APP_ICON -->">
+<style>
+* {box-sizing:border-box}
+:root {color-scheme:light; --bg:#ebeff5; --surface:#fcfcfd; --ink:#192233; --muted:#576276;
+       --line:#ccd3df; --accent:#0061ca; --highlight:#d9eaff}
+:root.slate {color-scheme:dark; --bg:#080c12; --surface:#161a20; --ink:#edf1f7; --muted:#b2bece;
+             --line:#343c48; --accent:#85c2ff; --highlight:#203c59}
+body {margin:0; height:100vh; height:100dvh; display:grid; grid-template-rows:auto 1fr auto;
+      color:var(--ink); background:var(--bg); font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header,footer,.group {display:flex; gap:10px; align-items:center}
+header,footer {background:var(--surface); padding:12px 18px; flex-wrap:wrap}
+header {border-bottom:1px solid var(--line)}
+footer {border-top:1px solid var(--line); color:var(--muted); font-size:12px; justify-content:space-between}
+strong {display:flex; align-items:center; gap:6px; font-size:17px; letter-spacing:-.4px; margin-right:5px}
+button,select {font:inherit; border:1px solid var(--line); border-radius:7px; padding:6px 10px;
+               background:var(--surface); color:inherit; cursor:pointer; min-height:32px}
+button:hover,select:hover {border-color:var(--accent)}
+:focus-visible {outline:2px solid var(--accent); outline-offset:2px}
+select {max-width:min(240px,55vw)}
+.mode {gap:0; border:1px solid var(--line); border-radius:8px; padding:2px}
+.mode button {border:0; min-height:27px; border-radius:5px}
+button[aria-pressed=true] {background:var(--highlight);color:var(--accent)}
+#number {color:var(--muted); font-variant-numeric:tabular-nums; min-width:46px; text-align:center}
+#views {margin-right:auto}
+main {min-width:0; min-height:0; overflow:auto; display:flex; padding:16px}
+main img {margin:auto; display:block; flex:none; max-width:100%; max-height:100%; object-fit:contain;
+     box-shadow:0 2px 12px #0002; outline:1px solid var(--line)}
+main.actual img {max-width:none; max-height:none}
+a {color:var(--accent); text-decoration:none}
+a:hover {text-decoration:underline}
+@media(max-width:700px) {header,footer {padding:8px; gap:7px} main {padding:5px} #keys {display:none}
+    .group {gap:4px} #views {order:3; width:100%; justify-content:center} .mode {margin-left:auto}}
+</style>
+<header>
+  <strong><img width="32" height="32" src="<!-- APP_ICON -->" alt="">AirEdit</strong>
+  <div class="group" id="views">
+    <button id="prev" aria-label="Previous view" title="Previous view (Left arrow)">‹</button>
+    <select aria-label="View" id="view"><!-- OPTIONS --></select>
+    <button id="next" aria-label="Next view" title="Next view (Right arrow)">›</button>
+    <span id="number" aria-live="polite"></span>
+  </div>
+  <div class="group mode" role="group" aria-label="Theme">
+    <button id="white" aria-pressed="true">White</button>
+    <button id="slate" aria-pressed="false">Slate</button>
+  </div>
+  <button id="pixels" aria-pressed="false" title="Toggle original pixel size (Z)">Actual pixels</button>
+</header>
+<main id="stage" tabindex="0" aria-label="Captured {{PLATFORM}} client area">
+  <img id="screen" alt="AirEdit preview">
+</main>
+<footer>
+  <span id="size">{{PLATFORM}} development preview</span>
+  <span id="keys">← → &nbsp; Browse &nbsp; · &nbsp; T &nbsp; Theme &nbsp; · &nbsp; Z &nbsp; Zoom</span>
+  <a id="original" target="_blank" rel="noopener">Open original PNG</a>
+</footer>
+<script>
+'use strict';
+const get = id => document.getElementById(id);
+const list = get('view'), shot = get('screen'), stage = get('stage');
+let theme = 'white', actual = false;
+function render(reset = true) {
+  const label = list.selectedOptions[0].text;
+  const path = list.value + '-' + theme + '.png';
+  document.documentElement.classList.toggle('slate', theme === 'slate');
+  for (const name of ['white','slate']) get(name).setAttribute('aria-pressed', String(theme === name));
+  get('number').textContent = (list.selectedIndex+1) + ' / ' + list.length;
+  shot.alt = 'AirEdit · ' + label + ' · ' + get(theme).textContent;
+  shot.src = path;
+  get('original').href = path;
+  if (reset) stage.scrollTo(0,0);
+  location.replace('#' + list.value + '-' + theme);
+}
+function move(step) {
+  list.selectedIndex = (list.selectedIndex + step + list.length) % list.length;
+  render();
+}
+function setTheme(name) { theme = name; render(false); }
+function zoom() {
+  actual = !actual;
+  stage.classList.toggle('actual', actual);
+  shot.style.width = actual && shot.naturalWidth ? shot.naturalWidth / devicePixelRatio + 'px' : '';
+  get('pixels').setAttribute('aria-pressed', String(actual));
+}
+shot.onload = () => {
+  get('size').textContent = '{{PLATFORM}}  ·  ' + shot.naturalWidth + ' × ' + shot.naturalHeight + '  ·  Client area';
+  if (actual) shot.style.width = shot.naturalWidth / devicePixelRatio + 'px';
+};
+shot.onerror = () => { get('size').textContent = 'Keep this preview beside its PNG files.'; };
+list.onchange = () => render();
+get('prev').onclick = () => move(-1);
+get('next').onclick = () => move(1);
+get('white').onclick = () => setTheme('white');
+get('slate').onclick = () => setTheme('slate');
+get('pixels').onclick = zoom;
+document.addEventListener('keydown', event => {
+  if (event.target === list || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    if (actual && stage.scrollWidth > stage.clientWidth && event.target === stage) return;
+    move(event.key === 'ArrowLeft' ? -1 : 1);
+  } else if (event.key.toLowerCase() === 't') setTheme(theme === 'white' ? 'slate' : 'white');
+  else if (event.key.toLowerCase() === 'z') zoom();
+  else return;
+  event.preventDefault();
+});
+const initial = location.hash.slice(1).match(/^([a-z0-9-]+)-(white|slate)$/);
+const desired = initial ? initial[1] : 'workspace';
+if (Array.from(list.options).some(o => o.value === desired)) list.value = desired;
+if (initial) theme = initial[2];
+if (list.length) render();
+</script>
+</html>

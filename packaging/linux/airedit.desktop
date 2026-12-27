@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=AirEdit
+GenericName=Text Editor
+Exec=airedit -- %F
+Icon=airedit
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/plain;text/markdown;application/json;application/xml;text/x-python;text/x-java;text/x-rust;
+StartupNotify=true
+StartupWMClass=AirEdit
