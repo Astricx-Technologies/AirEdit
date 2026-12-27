@@ -24,12 +24,12 @@ AirEdit brings matching lines from many files into a single editable tab. Fix a 
 | Platform | Download | Installation |
 | --- | --- | --- |
 | macOS · Apple silicon | [Disk image](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/AirEdit-macOS-arm64.dmg) | Open the DMG and drag AirEdit into Applications. The app is ad hoc signed and has no Apple notarization. |
-| Windows · x64 | [Setup EXE](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/AirEdit-Windows-x64-Setup.exe) | Run the per-user installer. Both Windows files are unsigned. |
+| Windows · x64 | [Setup EXE](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/AirEdit-Windows-x64-Setup.exe) | Run the per-user installer. The installer and portable executables are unsigned. |
 | Linux · x86-64 | [Debian package](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/AirEdit-Linux-amd64.deb) | Use the package manager on a compatible Debian or Ubuntu desktop with X11 or XWayland. |
 
 ### Other ways to run AirEdit
 
-- **Windows x64** · [Standalone EXE](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/AirEdit-Windows-x64-Portable.exe) runs without installation. It uses your regular profile by default. To keep settings and recovery beside the executable, put it in a private, writable folder and launch it with `--portable`. The resulting `AirEditData` folder can contain readable drafts.
+- **Windows x64** · [Portable ZIP](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/AirEdit-Windows-x64-Portable.zip) runs without installation. Choose **Extract All**, then open **AirEdit.exe** in the extracted **AirEdit Portable** folder. Settings and recovery drafts stay in **AirEditData**. Keep the whole folder together in a private, writable location. Drafts can contain readable text.
 - **Linux x86-64** · [AppImage](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/AirEdit-Linux-x86_64.AppImage) runs without installing the Debian package. Use a compatible desktop with X11 or XWayland. After verifying the download, mark it executable and open it.
 
 [License and third-party notices](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/LICENSES.txt)
@@ -38,7 +38,7 @@ AirEdit brings matching lines from many files into a single editable tab. Fix a 
 
 Before installing, compare the full SHA-256 digest for your filename with [SHA256SUMS.txt](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/SHA256SUMS.txt). See the [verification commands](https://github.com/Astricx-Technologies/AirEdit/blob/v1.0.0/docs/releases.md#check-the-file-you-downloaded). If the values differ, stop and report the mismatch.
 
-**Testing coverage.** We tested the read-only disk image on macOS. We checked both Linux packages under X11 in a container, using extraction for the AppImage. The Windows installer contains the same executable as the standalone download, byte for byte. Native Windows and physical Linux desktop testing remain outstanding.
+**Testing coverage.** We tested the read-only disk image on macOS. We checked both Linux packages under X11 in a container, using extraction for the AppImage. The Windows installer and Portable ZIP contain the same editor binary. We tested installation, launch and recovery on Windows Server 2025, including reopening the portable copy after moving its folder. Physical Windows and Linux desktops remain untested.
 
 ## Take a quick tour
 
