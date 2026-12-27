@@ -2,6 +2,7 @@
 <h1 align="center">AirEdit</h1>
 <p align="center">A lightweight, native text editor for macOS, Windows and Linux.</p>
 <p align="center">
+  <a href="https://astricx.com/airedit/"><strong>Website</strong></a> ·
   <a href="https://github.com/Astricx-Technologies/AirEdit/releases"><strong>Releases</strong></a> ·
   <a href="docs/guide.md">User guide</a> ·
   <a href="docs/guide.md#keyboard-shortcuts">Shortcuts</a> ·
@@ -18,13 +19,26 @@ AirEdit brings matching lines from many files into a single editable tab. Fix a 
 
 ## Download
 
-**AirEdit 1.0.0 is in testing.** No 1.0.0 installers have been verified for download. You can [build from source](#build-from-source) to try the editor. When testing is complete, installers and checksums will appear on [GitHub Releases](https://github.com/Astricx-Technologies/AirEdit/releases).
+**AirEdit 1.0.0** · [Release notes](https://github.com/Astricx-Technologies/AirEdit/releases/tag/v1.0.0)
 
-| System | Package | Getting started |
+| Platform | Download | Installation |
 | --- | --- | --- |
-| macOS on Apple silicon | DMG | Open the disk image and drag AirEdit into Applications. |
-| Windows x64 | Setup EXE | Run the per-user installer. Find AirEdit in the Start menu or Open with. |
-| Linux x86-64 | Debian package | Install the downloaded .deb with your package manager. Use X11 or XWayland. |
+| macOS · Apple silicon | [Disk image](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/AirEdit-macOS-arm64.dmg) | Open the DMG and drag AirEdit into Applications. The app is ad hoc signed and has no Apple notarization. |
+| Windows · x64 | [Setup EXE](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/AirEdit-Windows-x64-Setup.exe) | Run the per-user installer. Both Windows files are unsigned. |
+| Linux · x86-64 | [Debian package](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/AirEdit-Linux-amd64.deb) | Use the package manager on a compatible Debian or Ubuntu desktop with X11 or XWayland. |
+
+### Other ways to run AirEdit
+
+- **Windows x64** · [Standalone EXE](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/AirEdit-Windows-x64-Portable.exe) runs without installation. It uses your regular profile by default. To keep settings and recovery beside the executable, put it in a private, writable folder and launch it with `--portable`. The resulting `AirEditData` folder can contain readable drafts.
+- **Linux x86-64** · [AppImage](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/AirEdit-Linux-x86_64.AppImage) runs without installing the Debian package. Use a compatible desktop with X11 or XWayland. After verifying the download, mark it executable and open it.
+
+[License and third-party notices](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/LICENSES.txt)
+
+### Verify your download
+
+Before installing, compare the full SHA-256 digest for your filename with [SHA256SUMS.txt](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/SHA256SUMS.txt). See the [verification commands](https://github.com/Astricx-Technologies/AirEdit/blob/v1.0.0/docs/releases.md#check-the-file-you-downloaded). If the values differ, stop and report the mismatch.
+
+**Testing coverage.** We tested the read-only disk image on macOS. We checked both Linux packages under X11 in a container, using extraction for the AppImage. The Windows installer contains the same executable as the standalone download, byte for byte. Native Windows and physical Linux desktop testing remain outstanding.
 
 ## Take a quick tour
 
@@ -34,7 +48,8 @@ Open the command palette with **⇧⌘P** on macOS or **Ctrl+Shift+P** on Window
 | --- | --- |
 | Find something you typed, even in an unsaved tab | **Search Everywhere** searches live text, files, scratchpads and commands. Use the history prefix to search saved versions. |
 | Edit matches from multiple files | **Find in Files** → **Edit Results**. Save to preview the changes, then choose what to write. |
-| See a price change in shuffled data | **Compare with File** → **Compare by key**. Choose a JSON, CSV or TSV key and any fields to ignore. |
+| See a price change in shuffled data | **Compare with File** → **Suggest matching keys…**. Match a shared JSON, CSV or TSV field and choose which fields to ignore. |
+| Fix a spreadsheet export | **Edit CSV or TSV as Table**. Edit a cell, paste a rectangle of values and choose **Source** to inspect the text. |
 | Check a large log | **Follow Log File**. Filter messages, pin a baseline and compare error counts. Large UTF-8 files support paged editing and disk search. |
 | Convert a spreadsheet without a script | **Paste Special** turns copied cells into CSV, JSON records or a Markdown table. |
 | Recover a change | **Local History** restores individual blocks. **Folder Edit Timeline** previews earlier batches across restarts. **Review Disk Changes** opens a separate draft when the file on disk has changed. |
@@ -45,7 +60,7 @@ Open the command palette with **⇧⌘P** on macOS or **Ctrl+Shift+P** on Window
 
 ![Compare two price lists and transfer individual changes in either direction](docs/images/compare-white.png)
 
-Read the [full guide](docs/guide.md) for limits, encoding support, shortcut profiles, themes and recovery behavior.
+Learn how to [compare CSV files by ID](https://astricx.com/airedit/compare-csv/) or [edit multiple files at once](https://astricx.com/airedit/edit-multiple-files/). Read the [full guide](docs/guide.md) for limits, encoding support, shortcut profiles, themes and recovery behavior.
 
 ## Build from source
 
@@ -55,19 +70,13 @@ You need Rust 1.89 or newer, CMake 3.28 or newer and a native C++ toolchain. Ins
 sudo apt install build-essential cmake pkg-config libx11-dev libxext-dev libxft-dev libxinerama-dev libxcursor-dev libxfixes-dev libxrender-dev libxrandr-dev libpango1.0-dev libcairo2-dev libgl1-mesa-dev libglu1-mesa-dev
 ```
 
-```sh
-git clone https://github.com/Astricx-Technologies/AirEdit.git
-cd AirEdit
-cargo run --locked -- --demo
-```
-
-Run `cargo run --locked` to open your workspace or pass file paths after `--`. See [the build and verification guide](docs/releases.md) for platform packages.
+Clone the repository and follow [Run locally](docs/guide.md#run-locally) to start with your own files or a sample project. See the [build and verification guide](docs/releases.md) for platform packages.
 
 ## Privacy and contributions
 
 AirEdit edits local files without an account. Ordinary session recovery, scratchpads and history can store readable text on disk. Private tabs skip recovery. Saving a copy explicitly writes a file. See [security and privacy](SECURITY.md).
 
-[Report a bug or suggest a feature](https://github.com/Astricx-Technologies/AirEdit/issues/new/choose) with a small example. To submit a change, fork the project and open a [pull request](CONTRIBUTING.md) against `main`.
+[View issues](https://github.com/Astricx-Technologies/AirEdit/issues), [report an issue](https://github.com/Astricx-Technologies/AirEdit/issues/new?template=bug.yml) or [suggest a feature](https://github.com/Astricx-Technologies/AirEdit/issues/new?template=feature.yml). Include a small example and leave out private data. To submit a change, fork the project and open a [pull request](CONTRIBUTING.md) against `main`.
 
 ## License
 

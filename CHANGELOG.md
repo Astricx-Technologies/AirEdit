@@ -1,8 +1,6 @@
 # AirEdit release notes
 
-## 1.0.0 (unreleased)
-
-**Unreleased draft.** The source version is 1.0.0. There are no verified 1.0.0 installers in this preview.
+## 1.0.0
 
 AirEdit is the new name for RustyPad. It uses the existing desktop identity and can read the previous local profile. Save open work before switching versions. Private tabs have no recovery.
 
@@ -21,7 +19,7 @@ AirEdit is the new name for RustyPad. It uses the existing desktop identity and 
 
 - Edit either writable side of a comparison. Use the arrows beside a change to copy it across. Clipboard and saved snapshots stay read-only.
 - Use F6 and Shift+F6 to reach the comparison rule fields. On Mac, accessibility labels distinguish duplicate filenames, report the current page of a large file and follow the selected difference as you scroll.
-- Match reordered CSV, TSV and JSON records by key. Inspect a JSON branch, try Paste Special or follow a log while filtering new entries.
+- Match reordered CSV, TSV and JSON records by key. Inspect a JSON branch, edit a CSV or TSV table, paste a block of cells or follow a log while filtering new entries.
 - UTF-8 files over 32 MiB open in pages. Whole-file editing supports up to 128 MiB. Text Compare accepts up to 128 MiB and 8 million lines per side. Structured comparisons have [separate limits](docs/guide.md#file-and-preview-limits).
 
 ### Local data and updates
@@ -30,18 +28,25 @@ Private drafts stay out of AirEdit recovery, local history and clipboard history
 
 The daily update check starts off. Run **Check for Updates…** to request release information. The download action opens the website. You choose whether to download and install the update.
 
-### Platform packages planned for testing
+### Packages and checksums
 
-| File | Target | Installation |
+| Platform | Download | Installation |
 | --- | --- | --- |
-| `AirEdit-macOS-arm64.dmg` | Apple silicon | Open the disk image and drag the app into Applications. |
-| `AirEdit-Windows-x64-Setup.exe` | Windows x64 | Use the per-user installer. |
-| `AirEdit-Linux-amd64.deb` | Debian-compatible x86-64 Linux with X11 or XWayland | Open in the system package manager. |
+| macOS · Apple silicon | [Disk image](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/AirEdit-macOS-arm64.dmg) | Open the DMG and drag AirEdit into Applications. The app is ad hoc signed and has no Apple notarization. |
+| Windows · x64 | [Setup EXE](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/AirEdit-Windows-x64-Setup.exe) | Run the per-user installer. Both Windows files are unsigned. |
+| Linux · x86-64 | [Debian package](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/AirEdit-Linux-amd64.deb) | Use the package manager on a compatible Debian or Ubuntu desktop with X11 or XWayland. |
 
-The current macOS packaging script uses an ad hoc signature without Apple notarization. The Windows script does not sign the executable or installer. Confirm the actual signing status before distribution. See [release checks](docs/releases.md) for checksum instructions.
+### Other ways to run AirEdit
 
-### Verification still in progress
+- **Windows x64** · [Standalone EXE](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/AirEdit-Windows-x64-Portable.exe) runs without installation. It uses your regular profile by default. To keep settings and recovery beside the executable, put it in a private, writable folder and launch it with `--portable`. The resulting `AirEditData` folder can contain readable drafts.
+- **Linux x86-64** · [AppImage](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/AirEdit-Linux-x86_64.AppImage) runs without installing the Debian package. Use a compatible desktop with X11 or XWayland. After verifying the download, mark it executable and open it.
 
-Native installation, Open With, printing, assistive technology, input methods and physical displays still need desktop validation. Windows has been cross-compiled only. Linux desktop checks used a virtual X11 display.
+[License and third-party notices](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/LICENSES.txt)
+
+### Verify your download
+
+Before installing, compare the full SHA-256 digest for your filename with [SHA256SUMS.txt](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/SHA256SUMS.txt). See the [verification commands](https://github.com/Astricx-Technologies/AirEdit/blob/v1.0.0/docs/releases.md#check-the-file-you-downloaded). If the values differ, stop and report the mismatch.
+
+**Testing coverage.** We tested the read-only disk image on macOS. We checked both Linux packages under X11 in a container, using extraction for the AppImage. The Windows installer contains the same executable as the standalone download, byte for byte. Native Windows and physical Linux desktop testing remain outstanding.
 
 AirEdit source is available under the [MIT license](LICENSE). [Third-party notices](docs/guide.md#icons-and-attribution) cover icons, fonts and the desktop toolkit.
