@@ -49,6 +49,7 @@ use actions::Message;
 use editor::Editor;
 use fltk::{app, prelude::*};
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 static PROFILE_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
@@ -74,7 +75,7 @@ fn uptime_ns() -> Option<u64> {
         .then(|| time.tv_sec as u64 * 1_000_000_000 + time.tv_nsec as u64)
 }
 
-fn main() {
+fn main() -> ExitCode {
     let started = std::time::Instant::now();
     #[cfg(target_os = "macos")]
     let entry = uptime_ns();
@@ -82,20 +83,20 @@ fn main() {
     #[cfg(all(not(target_os = "macos"), fltk_pdf))]
     if matches!(args.as_slice(), [arg] if arg == print::worker::COMMAND) {
         if print::worker::serve().is_err() {
-            std::process::exit(1);
+            return ExitCode::from(1);
         }
-        return;
+        return ExitCode::SUCCESS;
     }
     // The fixture runner can edit its disposable workspace and capture the
     // client area. Do not expose this developer command in distributed builds.
     if !cfg!(debug_assertions) && args.first().is_some_and(|x| x == "--visual-qa") {
         eprintln!("AirEdit visual checks require a debug executable.");
-        std::process::exit(2);
+        return ExitCode::from(2);
     }
     let mut visual = if args.first().is_some_and(|arg| arg == "--visual-qa") {
         let Some(run) = editor::visual_qa::Run::from_args(&mut args) else {
             eprintln!("Invalid QA arguments or missing desktop-qa feature.");
-            std::process::exit(2);
+            return ExitCode::from(2);
         };
         Some(run)
     } else {
@@ -106,7 +107,7 @@ fn main() {
         && !cfg!(all(target_os = "macos", feature = "desktop-qa"))
     {
         eprintln!("Background previews require the macOS desktop-qa build.");
-        std::process::exit(2);
+        return ExitCode::from(2);
     }
     let mut demo = visual.is_some() && args.is_empty();
     let mut profile_core = false;
@@ -122,7 +123,7 @@ fn main() {
         } else if argument == "--portable" {
             if let Err(error) = session::portable() {
                 eprintln!("Portable profile unavailable: {error}");
-                std::process::exit(2)
+                return ExitCode::from(2);
             }
         } else if argument == "--wait" {
             wait = true;
@@ -140,15 +141,15 @@ fn main() {
             profile_startup = true;
         } else if argument == "--version" {
             println!("AirEdit {}", env!("CARGO_PKG_VERSION"));
-            return;
+            return ExitCode::SUCCESS;
         } else if argument == "--icon-licenses" || argument == "--third-party-licenses" {
             print!("{}", icons::LICENSES);
-            return;
+            return ExitCode::SUCCESS;
         } else if argument == "--help" {
             println!(
                 "AirEdit [--portable] [--new-window] [--wait] [--stdin | -] [--demo | --version | --third-party-licenses | --benchmark-editor] [FILE or FOLDER ...]"
             );
-            return;
+            return ExitCode::SUCCESS;
         } else {
             paths.push(PathBuf::from(argument));
         }
@@ -156,22 +157,26 @@ fn main() {
     if profile_core {
         if let Err(error) = benchmark::run(&paths) {
             eprintln!("{error}");
-            std::process::exit(1);
+            return ExitCode::from(1);
         }
-        return;
+        return ExitCode::SUCCESS;
     }
-    let input = stdin.then(|| {
-        read_stdin(std::io::stdin().lock()).unwrap_or_else(|error| {
+    let input = match stdin
+        .then(|| read_stdin(std::io::stdin().lock()))
+        .transpose()
+    {
+        Ok(value) => value,
+        Err(error) => {
             eprintln!("AirEdit input error: {error}");
-            std::process::exit(2);
-        })
-    });
+            return ExitCode::from(2);
+        }
+    };
     #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
     let started = match visual.as_ref().map(|run| run.prepare_startup(started)) {
         Some(Ok(origin)) => origin,
         Some(Err(err)) => {
             eprintln!("Could not prepare the isolated startup fixture: {err}");
-            std::process::exit(1);
+            return ExitCode::from(1);
         }
         None => started,
     };
@@ -265,8 +270,10 @@ fn main() {
     if let Some(text) = input
         && !editor.open_stdin(&text)
     {
+        // Return through the normal Rust teardown path. Exiting here without
+        // dropping the editor leaves native buffers attached during Windows CRT teardown.
         eprintln!("AirEdit input error: session full. Retry with --new-window --stdin.");
-        std::process::exit(2);
+        return ExitCode::from(2);
     }
     #[cfg(target_os = "macos")]
     let mut menu = macos_menu(&mut editor, sender);
@@ -275,7 +282,7 @@ fn main() {
         && let Err(error) = qa.setup(&mut editor)
     {
         eprintln!("Visual QA setup failed: {error}");
-        std::process::exit(1);
+        return ExitCode::from(1);
     }
     editor.show();
     #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
@@ -296,12 +303,12 @@ fn main() {
         match qa.startup_probe(&mut editor) {
             Ok(true) => {
                 editor.ui.window.hide();
-                return;
+                return ExitCode::SUCCESS;
             }
             Ok(false) => {}
             Err(error) => {
                 eprintln!("{error}");
-                std::process::exit(1);
+                return ExitCode::from(1);
             }
         }
     }
@@ -352,7 +359,7 @@ fn main() {
                 && let Err(e) = qa.first_yield(&state.borrow())
             {
                 eprintln!("First yield failed: {e}");
-                std::process::exit(1);
+                return ExitCode::from(1);
             }
         }
         if !early && !application.wait() {
@@ -365,12 +372,12 @@ fn main() {
                 match qa.tick(&mut editor) {
                     Ok(true) => {
                         editor.ui.window.hide();
-                        return;
+                        return ExitCode::SUCCESS;
                     }
                     Ok(false) => qa.schedule_tick(&editor),
                     Err(error) => {
                         eprintln!("{error}");
-                        std::process::exit(1);
+                        return ExitCode::from(1);
                     }
                 }
                 continue;
@@ -397,12 +404,12 @@ fn main() {
             match qa.measure_key(&editor) {
                 Ok(true) => {
                     editor.ui.window.hide();
-                    return;
+                    return ExitCode::SUCCESS;
                 }
                 Ok(false) => {}
                 Err(error) => {
                     eprintln!("{error}");
-                    std::process::exit(1);
+                    return ExitCode::from(1);
                 }
             }
         }
@@ -416,14 +423,15 @@ fn main() {
             if let Some(qa) = visual.as_ref().filter(|run| run.is_log_probe()) {
                 if let Err(err) = qa.check_log_page(&editor) {
                     eprintln!("{err}");
-                    std::process::exit(1);
+                    return ExitCode::from(1);
                 }
                 editor.ui.window.hide();
-                return;
+                return ExitCode::SUCCESS;
             }
             page_timing = false;
         }
     }
+    ExitCode::SUCCESS
 }
 
 fn read_stdin(source: impl std::io::Read) -> std::io::Result<String> {

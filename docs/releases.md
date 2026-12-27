@@ -19,7 +19,21 @@ The sole code owner cannot approve their own pull request. Their changes stay pe
 | --- | --- | --- |
 | macOS on Apple silicon | `AirEdit-macOS-arm64.dmg` | Verify the disk image and bundle signature. Check that dragging into Applications works. |
 | Windows x64 | `AirEdit-Windows-x64-Setup.exe` | Check the per-user installation, Start menu, Open with and uninstall. |
+| Windows x64 portable | `AirEdit-Windows-x64-Portable.zip` | Extract the ZIP, open the top-level AirEdit.exe, then close, move the folder and verify session recovery. |
 | Linux x86-64 | `AirEdit-Linux-amd64.deb` | Check package dependencies on a compatible Debian or Ubuntu desktop, the menu entry and X11 or XWayland launch. |
+
+### Package the Windows Portable ZIP
+
+The [portable workflow](../.github/workflows/portable.yml) verifies the 1.0.0 installer and notices against their published digests, extracts the editor and checks its SHA-256. It builds the launcher with x64 MSVC Rust and windres. The launcher sets a private profile path for the child process. It never installs files or changes the parent environment.
+
+To reproduce the archive on Windows from the repository root, use a fresh staging directory and the verified editor and notices.
+
+```powershell
+./packaging/windows/portable.ps1 -Editor payload/AirEdit.exe -Notices LICENSES.txt
+./packaging/windows/check-portable.ps1
+```
+
+The check uses a temporary directory under `RUNNER_TEMP`. For another release, update the version and pinned digests before packaging. Include the ZIP itself in the published checksums.
 
 ## Check the file you downloaded
 
@@ -34,12 +48,13 @@ sha256sum AirEdit-Linux-amd64.deb
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\AirEdit-Windows-x64-Setup.exe
+Get-FileHash -Algorithm SHA256 .\AirEdit-Windows-x64-Portable.zip
 ```
 
 ## Publish through the GitHub website
 
 Only proceed after the release is approved. Open **Releases → Draft a new release**. Create a new tag such as `v1.0.0` at the tested commit. Compare its full ID against the workflow run. Keep preview tags separate and mark previews as pre-releases. Verify signing and notarization status for the actual downloads before describing them to users.
 
-Remove the unreleased label from the draft heading and check that the download table matches the attached files. Copy the matching [release notes](../CHANGELOG.md), including limits and signing status. Attach all three installers and `SHA256SUMS.txt` individually. Check the preview and save the draft until sign-off. If any binary changes after signing or testing, repeat verification and regenerate the checksums.
+Remove the unreleased label from the draft heading and check that the download table matches the attached files. Copy the matching [release notes](../CHANGELOG.md), including limits and signing status. Attach the three installers, Portable ZIP, AppImage, `LICENSES.txt` and `SHA256SUMS.txt` individually. Check the preview and save the draft until sign-off. If any binary changes after signing or testing, repeat verification and regenerate the checksums.
 
-Once approved and published, verify all four assets in a signed-out browser. Check the release notes and download links from the product page before deploying it. Keep older published tags intact. Give a corrected build a new tag.
+Once approved and published, verify all seven assets in a signed-out browser. Check the release notes and download links from the product page before deploying it. Keep older published tags intact. Give a corrected build a new tag.

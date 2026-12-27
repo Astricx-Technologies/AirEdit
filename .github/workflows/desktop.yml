@@ -36,7 +36,24 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake pkg-config libx11-dev libxext-dev libxft-dev libxinerama-dev libxcursor-dev libxfixes-dev libxrender-dev libxrandr-dev libpango1.0-dev libcairo2-dev libgl1-mesa-dev libglu1-mesa-dev xvfb xauth libglib2.0-bin xdotool
+      # FLTK 1.5.23 defines copysign on MSVC, which conflicts with the
+      # VS 2026 intrinsic. Use the same x64 GNU ABI as the Windows release.
+      - name: Select the Windows release toolchain
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Split-Path (Get-Command g++.exe -CommandType Application | Select-Object -First 1).Source
+          if ((& "$bin\g++.exe" -dumpmachine) -ne 'x86_64-w64-mingw32') { throw 'Expected x64 MinGW' }
+          if (!(Test-Path "$bin\windres.exe")) { throw 'Missing MinGW resource compiler' }
+          $bin >> $env:GITHUB_PATH
+          "RC=$bin\windres.exe" >> $env:GITHUB_ENV
+          "CMAKE_GENERATOR=Ninja" >> $env:GITHUB_ENV
+          "RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-gnu" >> $env:GITHUB_ENV
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt --component clippy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc +stable-x86_64-pc-windows-gnu -Vv
       - name: Select stable Rust
+        if: runner.os != 'Windows'
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt --component clippy
           rustup default stable
@@ -106,6 +123,11 @@ jobs:
           $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (!(Test-Path $nsis)) { choco install nsis --yes --no-progress }
           $binary = (Resolve-Path 'target/release/airedit.exe').Path
+          # The Windows GUI subsystem is enabled only in the release build.
+          python scripts/check-cli.py "$binary"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/check-launcher.py "$binary"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $output = Join-Path $PWD 'dist/AirEdit-Windows-x64-Setup.exe'
           & $nsis "/DAPP_VERSION=$env:APP_VERSION" "/DAPP_BIN=$binary" "/DOUT_FILE=$output" packaging/windows/AirEdit.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

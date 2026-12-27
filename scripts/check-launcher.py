@@ -22,7 +22,12 @@ def verify(root, inputs, process=None):
         if session.exists():
             rows = json.loads(session.read_text(encoding="utf-8"))["tabs"]
             found = [Path(row["path"]).resolve() if row.get("path") else None for row in rows]
-            if len(found) == len(inputs) and set(found) == set(inputs):
+            # Windows canonical paths may use the extended-length prefix.
+            # Match the actual files and still reject missing or duplicate tabs.
+            if len(found) == len(inputs) and all(
+                any(path is not None and path.samefile(expected) for path in found)
+                for expected in inputs
+            ):
                 assert all(file.read_bytes() == data for file, data in inputs.items())
                 return
         time.sleep(.1)

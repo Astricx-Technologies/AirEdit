@@ -101,9 +101,13 @@ with tempfile.TemporaryDirectory(prefix="airedit-shell-test-") as folder:
     large = ('नमस्ते, "world" 🌏\t' + 'x' * 51 + '\n') * 50_000
     session.update(active=0, tabs=[dict(draft, text=large, pinned=True)])
     state.write_text(json.dumps(session, ensure_ascii=False), encoding="utf-8")
+    # Poll metadata until the atomic checkpoint replaces this fixture. A
+    # Windows read handle on the old file can block the rename we are testing.
+    before = state.stat()
     with launch("-", data=b"new input") as editor:
-        until(editor, lambda: any(row.get("text") == "new input" for row in tabs()))
+        until(editor, lambda: not os.path.samestat(before, state.stat()))
         restored = tabs()
+        assert any(row.get("text") == "new input" for row in restored)
         assert len(restored) == 2 and restored[0]["pinned"] and restored[0]["text"] == large
     print("PASS large UTF-8 draft restores exactly alongside new input")
 
@@ -139,7 +143,9 @@ with tempfile.TemporaryDirectory(prefix="airedit-shell-test-") as folder:
     state.write_bytes(full)
     run = subprocess.run([binary, "--stdin"], cwd=root, env=environment,
                          input=b"cannot fit", capture_output=True, timeout=8)
-    assert run.returncode == 2 and b"--new-window" in run.stderr and state.read_bytes() == full
+    assert state.read_bytes() == full, "Full session was modified"
+    assert b"--new-window" in run.stderr, "Missing recovery guidance"
+    assert run.returncode == 2, f"Unexpected exit after refusing piped input: {run.returncode:#x}"
     print("PASS full session refuses piped input without losing restored tabs")
     state.write_bytes(saved)
 

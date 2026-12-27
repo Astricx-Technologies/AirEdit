@@ -33,7 +33,8 @@ Use **⇧⌘P** on macOS or **Ctrl+Shift+P** on Windows and Linux to open Comman
 - **Copy and paste in a table** with ⌘C and ⌘V on Mac or Ctrl+C and Ctrl+V on Windows and Linux. Select one starting cell or a rectangle matching the copied rows and columns. AirEdit reads tab-separated cells and keeps line breaks inside quoted values. It rejects pastes that would run outside the table or cross a missing cell. One Undo restores the entire selection. Save writes the changes to the source file. Tables support 2 MiB, 100,000 cells and 1,024 columns, with up to 64 KiB per edited field.
 - Log highlighting is available for `.log`, `.stacktrace` and the Log language.
 - Use **Folder Edit Timeline** to preview and selectively restore eligible previous edits. These journals contain readable changed text in the local history directory. Use **Pause or Resume Local History** to control future captures.
-- Use **New Window** for an independent editor with the current theme, font and shortcuts. Windows launched from the command line read the last saved view preferences. Each window has its own open tabs. Opening a folder brings up Quick Open. Pass a folder and a file together to show the file beside its folder tree. For a normal launch, AirEdit processes up to 128 path arguments in batches, including aliases. Files that finish loading after you start typing open in background tabs. CLI flags include `--new-window`, `--wait` to exit after the last tab closes, `--stdin` or `-` for up to 8 MiB of UTF-8 input, and `--` before literal paths. Piped input preserves pinned and configured blank tabs. If the session is full, the command exits with status 2. Use `--new-window --stdin` to read the input in a separate window. Save your edits before closing an independent or wait window. These windows show **No recovery** when the status bar is idle. Use `--portable` only with a standalone executable in a private writable directory. It places readable state in `AirEditData` beside the executable.
+- Use **New Window** for an independent editor with the current theme, font and shortcuts. Windows launched from the command line read the last saved view preferences. Each window has its own open tabs. Opening a folder brings up Quick Open. Pass a folder and a file together to show the file beside its folder tree. For a normal launch, AirEdit processes up to 128 path arguments in batches, including aliases. Files that finish loading after you start typing open in background tabs. CLI flags include `--new-window`, `--wait` to exit after the last tab closes, `--stdin` or `-` for up to 8 MiB of UTF-8 input, and `--` before literal paths. Piped input preserves pinned and configured blank tabs. If the session is full, the command exits with status 2. Use `--new-window --stdin` to read the input in a separate window. Save your edits before closing an independent or wait window. These windows show **No recovery** when the status bar is idle.
+- **Windows Portable ZIP** runs without installation. Use **Extract All** in File Explorer. Open **AirEdit.exe** in the top level of the extracted **AirEdit Portable** folder. The **App** subfolder contains the editor. The launcher keeps settings and recovery in **AirEditData** beside it. Close AirEdit before moving the whole folder, and keep it somewhere private and writable because drafts may contain readable text.
 
 ### Working with the Files sidebar
 
@@ -287,7 +288,7 @@ cargo run --locked -- --demo
 cargo run --locked -- notes.md config.toml
 ```
 
-Rust 1.89 or newer and CMake 3.28 or newer are required to build FLTK from source. On macOS use the Apple command-line tools. On Windows use the Visual C++ toolchain for the default MSVC target. On Linux use a C++ compiler, pkg-config, and the X11, Pango, and Cairo development libraries. The Linux build uses X11 and works in a Wayland desktop that provides XWayland.
+Rust 1.89 or newer and CMake 3.28 or newer are required to build FLTK from source. On macOS use the Apple command-line tools. On Windows use x64 MinGW and the Rust GNU host toolchain. On Linux use a C++ compiler, pkg-config, and the X11, Pango, and Cairo development libraries. The Linux build uses X11 and works in a Wayland desktop that provides XWayland.
 
 The [native display helper](../src/buffer/binding.cpp) builds against the pinned FLTK headers when available. It accelerates large tab switches with and without word wrap and draws change backgrounds for large comparisons. Without matching toolkit headers or a compatible runtime ABI, the editor uses the standard buffer attachment and retains the gutter markers.
 
@@ -426,3 +427,17 @@ Whole-file editing supports up to 128 MiB. Folder Replace honors ignore rules an
 ## License
 
 AirEdit is available under the [MIT License](../LICENSE). The bundled fonts and icon families retain their own licenses.
+
+## Windows build
+
+The x64 Windows releases use MinGW. The pinned FLTK headers conflict with the `copysign` intrinsic in Visual Studio 2026. Install x64 MinGW-w64, CMake, Ninja and Rustup. Make sure `gcc`, `g++`, `windres` and `ninja` are on PATH. From the project root in PowerShell, use the following commands for the current shell.
+
+```powershell
+rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+$env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-gnu'
+$env:RC = (Get-Command windres.exe).Source
+$env:CMAKE_GENERATOR = 'Ninja'
+cargo build --locked
+python scripts/check-cli.py
+python scripts/check-launcher.py
+```
