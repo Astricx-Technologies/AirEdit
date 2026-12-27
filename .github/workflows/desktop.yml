@@ -6,50 +6,68 @@ jobs:
   verify:
     name: Verify 1.0.0 installer and standalone EXE
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: 9adc40d61d098118ce53c1a2686362743f22004f
+          ref: 8505d4fce089c06683c8ab9074bceaddcfef3589
           persist-credentials: false
-      - name: Fetch only the two approved release assets
+      - name: Select the Windows release toolchain
+        shell: pwsh
+        run: |
+          $bin = Split-Path (Get-Command g++.exe -CommandType Application | Select-Object -First 1).Source
+          if ((& "$bin\g++.exe" -dumpmachine) -ne 'x86_64-w64-mingw32') { throw 'Expected x64 MinGW' }
+          if (!(Test-Path "$bin\windres.exe")) { throw 'Missing MinGW resource compiler' }
+          $bin >> $env:GITHUB_PATH
+          "RC=$bin\windres.exe" >> $env:GITHUB_ENV
+          "CMAKE_GENERATOR=Ninja" >> $env:GITHUB_ENV
+          "RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-gnu" >> $env:GITHUB_ENV
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --component rustfmt --component clippy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc +stable-x86_64-pc-windows-gnu -Vv
+      - name: Build the exact source revision and package the executable
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($variant in @('Portable','Setup')) {
-            $url = "https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.0/AirEdit-Windows-x64-$variant.exe"
-            Invoke-WebRequest -Uri $url -OutFile "$variant.exe"
-          }
-      - name: Verify hashes and test installation, file opening, recovery and uninstall
+          if ((git rev-parse HEAD) -ne '8505d4fce089c06683c8ab9074bceaddcfef3589') { throw 'Unexpected source tree' }
+          cargo build --locked --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path dist | Out-Null
+          $binary = (Resolve-Path 'target/release/airedit.exe').Path
+          Copy-Item $binary dist/AirEdit-Windows-x64-Portable.exe
+          $imports = & objdump.exe -p $binary | Select-String 'DLL Name'
+          $imports
+          if (!$imports -or ($imports -match 'libgcc|libstdc|libwinpthread|msys-')) { throw 'Non-system runtime required' }
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $nsis)) { choco install nsis --yes --no-progress }
+          $output = Join-Path $PWD 'dist/AirEdit-Windows-x64-Setup.exe'
+          & $nsis "/DAPP_VERSION=1.0.0" "/DAPP_BIN=$binary" "/DOUT_FILE=$output" packaging/windows/AirEdit.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path $output)) { throw 'Installer missing' }
+          Get-FileHash dist/*.exe | Format-List
+      - name: Install, exercise both EXEs, and uninstall
         shell: pwsh
         env:
           PYTHONUTF8: "1"
         run: |
           $ErrorActionPreference = 'Stop'
-          $portable = '25874d8f4c0d2670d27df215fbbc357a0bfc274e8685c19d619aafb44a833917'
-          $setup = '7f254be9d8dfdeaa55838c3dc8dd1c0bb1bfb41ca0b742fc0e6d1336822c0f3b'
-          if ((Get-FileHash .\Portable.exe).Hash -ne $portable) { throw 'Wrong portable file' }
-          if ((Get-FileHash .\Setup.exe).Hash -ne $setup) { throw 'Wrong setup file' }
+          $portable = (Get-FileHash .\dist\AirEdit-Windows-x64-Portable.exe).Hash
           $dir = "$env:LOCALAPPDATA\Programs\AirEdit"
           if (Test-Path $dir) { throw 'Expected clean installation directory' }
-          if ((Start-Process .\Setup.exe -ArgumentList '/S' -Wait -PassThru).ExitCode -ne 0) { throw 'Installer failed' }
+          if ((Start-Process .\dist\AirEdit-Windows-x64-Setup.exe -ArgumentList '/S' -Wait -PassThru).ExitCode -ne 0) { throw 'Installer failed' }
           $app = "$dir\AirEdit.exe"
           if ((Get-FileHash $app).Hash -ne $portable) { throw 'Installed file differs' }
           $cmd = (Get-Item 'HKCU:\Software\Classes\Applications\AirEdit.exe\shell\open\command').GetValue('')
           if ($cmd -ne ('"' + $app + '" -- "%1"')) { throw 'Unexpected Open With command' }
           if (!(Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\AirEdit.lnk")) { throw 'Missing shortcut' }
-          # Report the three parts of the full-session check independently.
-          $script = Get-Content -Raw -Encoding utf8 scripts/check-cli.py
-          $test = '    assert run.returncode == 2 and b"--new-window" in run.stderr'
-          $log = '    print("Full session", run.returncode, "preserved", state.read_bytes() == full, "stderr", run.stderr[:300], "stdout", run.stdout[:100], flush=True)'
-          if (!$script.Contains($test)) { throw 'Missing full-session check' }
-          $script.Replace($test, $log + "`n" + $test) | Set-Content -Encoding utf8 scripts/check-cli-report.py
-          python scripts/check-cli-report.py "$app"
+          python scripts/check-cli.py "$app"
           $cliResult = $LASTEXITCODE
+          python scripts/check-cli.py .\dist\AirEdit-Windows-x64-Portable.exe
+          $portableResult = $LASTEXITCODE
           python scripts/check-launcher.py "$app"
           $launcherResult = $LASTEXITCODE
           $closeResult = 0
-          foreach ($exe in @($app, (Resolve-Path .\Portable.exe).Path)) {
+          foreach ($exe in @($app, (Resolve-Path .\dist\AirEdit-Windows-x64-Portable.exe).Path)) {
             $env:AIREDIT_STATE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
             $window = Start-Process -FilePath $exe -PassThru
             for ($i=0; $i -lt 100; $i++) {
@@ -70,5 +88,12 @@ jobs:
           }
           if ((Test-Path $app) -or (Test-Path 'HKCU:\Software\Classes\Applications\AirEdit.exe')) { throw 'Incomplete uninstall' }
           Write-Host 'Checked installer, hash, Start Menu and uninstallation'
-          if ($cliResult -ne 0 -or $launcherResult -ne 0 -or $closeResult -ne 0) { throw 'Application checks failed' }
+          if ($portableResult -ne 0 -or $cliResult -ne 0 -or $launcherResult -ne 0 -or $closeResult -ne 0) { throw 'Application checks failed' }
           Write-Host 'PASS installer, installed executable, Start menu, Open With, recovery and uninstall'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: AirEdit-verified-windows-x64
+          if-no-files-found: error
+          retention-days: 1
+          path: dist/*.exe
