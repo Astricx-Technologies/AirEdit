@@ -123,6 +123,11 @@ jobs:
           $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (!(Test-Path $nsis)) { choco install nsis --yes --no-progress }
           $binary = (Resolve-Path 'target/release/airedit.exe').Path
+          # The Windows GUI subsystem is enabled only in the release build.
+          python scripts/check-cli.py "$binary"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/check-launcher.py "$binary"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $output = Join-Path $PWD 'dist/AirEdit-Windows-x64-Setup.exe'
           & $nsis "/DAPP_VERSION=$env:APP_VERSION" "/DAPP_BIN=$binary" "/DOUT_FILE=$output" packaging/windows/AirEdit.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -143,7 +143,9 @@ with tempfile.TemporaryDirectory(prefix="airedit-shell-test-") as folder:
     state.write_bytes(full)
     run = subprocess.run([binary, "--stdin"], cwd=root, env=environment,
                          input=b"cannot fit", capture_output=True, timeout=8)
-    assert run.returncode == 2 and b"--new-window" in run.stderr and state.read_bytes() == full
+    assert state.read_bytes() == full, "Full session was modified"
+    assert b"--new-window" in run.stderr, "Missing recovery guidance"
+    assert run.returncode == 2, f"Unexpected exit after refusing piped input: {run.returncode:#x}"
     print("PASS full session refuses piped input without losing restored tabs")
     state.write_bytes(saved)
 
