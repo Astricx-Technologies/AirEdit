@@ -21,7 +21,7 @@ impl Entries {
         }
         let pos = self
             .slots
-            .binary_search_by(|&i| self.items[i].path.as_os_str().cmp(path.as_os_str()))
+            .binary_search_by(|&i| self.items[i].path.as_path().cmp(path))
             .ok()?;
         Some(self.slots[pos])
     }
