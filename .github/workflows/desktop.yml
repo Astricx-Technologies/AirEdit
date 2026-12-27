@@ -48,6 +48,20 @@ jobs:
           $cliResult = $LASTEXITCODE
           python scripts/check-launcher.py "$app"
           $launcherResult = $LASTEXITCODE
+          $closeResult = 0
+          foreach ($exe in @($app, (Resolve-Path .\Portable.exe).Path)) {
+            $env:AIREDIT_STATE_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+            $window = Start-Process -FilePath $exe -PassThru
+            for ($i=0; $i -lt 100; $i++) {
+              Start-Sleep -Milliseconds 100
+              $window.Refresh()
+              if ($window.HasExited -or $window.MainWindowHandle -ne 0) { break }
+            }
+            Start-Sleep -Milliseconds 1200
+            if (!$window.CloseMainWindow() -or !$window.WaitForExit(15000)) { throw 'Could not close clean window' }
+            Write-Host 'Clean window exit code' $window.ExitCode
+            if ($window.ExitCode -ne 0) { $closeResult = 1 }
+          }
           if ((Start-Process "$dir\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru).ExitCode -ne 0) { throw 'Uninstall failed' }
           # NSIS starts its uninstaller in a temporary directory.
           for ($i=0; $i -lt 40; $i++) {
@@ -56,5 +70,5 @@ jobs:
           }
           if ((Test-Path $app) -or (Test-Path 'HKCU:\Software\Classes\Applications\AirEdit.exe')) { throw 'Incomplete uninstall' }
           Write-Host 'Checked installer, hash, Start Menu and uninstallation'
-          if ($cliResult -ne 0 -or $launcherResult -ne 0) { throw 'Application checks failed' }
+          if ($cliResult -ne 0 -or $launcherResult -ne 0 -or $closeResult -ne 0) { throw 'Application checks failed' }
           Write-Host 'PASS installer, installed executable, Start menu, Open With, recovery and uninstall'
