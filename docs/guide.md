@@ -287,7 +287,7 @@ cargo run --locked -- --demo
 cargo run --locked -- notes.md config.toml
 ```
 
-Rust 1.89 or newer and CMake 3.28 or newer are required to build FLTK from source. On macOS use the Apple command-line tools. On Windows use the Visual C++ toolchain for the default MSVC target. On Linux use a C++ compiler, pkg-config, and the X11, Pango, and Cairo development libraries. The Linux build uses X11 and works in a Wayland desktop that provides XWayland.
+Rust 1.89 or newer and CMake 3.28 or newer are required to build FLTK from source. On macOS use the Apple command-line tools. On Windows use x64 MinGW and the Rust GNU host toolchain. On Linux use a C++ compiler, pkg-config, and the X11, Pango, and Cairo development libraries. The Linux build uses X11 and works in a Wayland desktop that provides XWayland.
 
 The [native display helper](../src/buffer/binding.cpp) builds against the pinned FLTK headers when available. It accelerates large tab switches with and without word wrap and draws change backgrounds for large comparisons. Without matching toolkit headers or a compatible runtime ABI, the editor uses the standard buffer attachment and retains the gutter markers.
 
@@ -426,3 +426,17 @@ Whole-file editing supports up to 128 MiB. Folder Replace honors ignore rules an
 ## License
 
 AirEdit is available under the [MIT License](../LICENSE). The bundled fonts and icon families retain their own licenses.
+
+## Windows build
+
+The x64 Windows releases use MinGW. The pinned FLTK headers conflict with the `copysign` intrinsic in Visual Studio 2026. Install x64 MinGW-w64, CMake, Ninja and Rustup. Make sure `gcc`, `g++`, `windres` and `ninja` are on PATH. From the project root in PowerShell, use the following commands for the current shell.
+
+```powershell
+rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+$env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-gnu'
+$env:RC = (Get-Command windres.exe).Source
+$env:CMAKE_GENERATOR = 'Ninja'
+cargo build --locked
+python scripts/check-cli.py
+python scripts/check-launcher.py
+```
