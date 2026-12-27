@@ -139,7 +139,9 @@ impl ProjectTree {
         let mut items = Vec::with_capacity(index.files.len() + 1);
         tree.append(0, &mut items, letters, &current)?;
         let mut slots: Vec<_> = (0..items.len()).collect();
-        slots.sort_unstable_by(|&i, &j| items[i].path.as_os_str().cmp(items[j].path.as_os_str()));
+        // Compare components in both the sort and search. Windows accepts
+        // mixed separators, including paths supplied on the command line.
+        slots.sort_unstable_by(|&i, &j| items[i].path.cmp(&items[j].path));
         current().then_some(Self { items, slots })
     }
 }

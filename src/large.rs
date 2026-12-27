@@ -55,6 +55,9 @@ pub fn commit(patch: &Patch, text: &str) -> io::Result<DiskStamp> {
         if io::copy(&mut Read::by_ref(&mut input).take(tail + 1), output)? != tail {
             return Err(changed());
         }
+        // Release the source handle before write_stream atomically replaces
+        // the file. Windows can deny replacement while a reader is open.
+        drop(input);
         Ok(())
     })?;
     require_stamp(&patch.path)

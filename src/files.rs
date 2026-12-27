@@ -779,6 +779,10 @@ pub(crate) fn write_stream(
             .set_permissions(fs::metadata(path)?.permissions())?;
     }
     temporary.as_file().sync_all()?;
+    #[cfg(windows)]
+    if private && let Some(stamp) = expected {
+        return replace_checkpoint(temporary, path, stamp, std::thread::sleep);
+    }
     if DiskStamp::read(path)?.as_ref() != expected {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
@@ -793,6 +797,40 @@ pub(crate) fn write_stream(
     Ok(())
 }
 
+// A Windows reader without FILE_SHARE_DELETE can briefly prevent an atomic
+// checkpoint rename. Retain the completed temporary file and check the
+// original revision before each attempt. Never unlink the old checkpoint.
+#[cfg(windows)]
+fn replace_checkpoint(
+    mut pending: NamedTempFile,
+    path: &Path,
+    stamp: &DiskStamp,
+    mut pause: impl FnMut(std::time::Duration),
+) -> io::Result<()> {
+    let mut delays = [5, 10, 20, 40, 80].into_iter();
+    loop {
+        if DiskStamp::read(path)?.as_ref() != Some(stamp) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "The file changed on disk. Your edits are still open.",
+            ));
+        }
+        match pending.persist(path) {
+            Ok(_) => return Ok(()),
+            Err(err) => {
+                if matches!(err.error.raw_os_error(), Some(5 | 32 | 33))
+                    && let Some(ms) = delays.next()
+                {
+                    pending = err.file;
+                    pause(std::time::Duration::from_millis(ms));
+                } else {
+                    return Err(err.error);
+                }
+            }
+        }
+    }
+}
+
 pub fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
@@ -800,6 +838,42 @@ pub fn invalid(message: &str) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn busy_checkpoint_retries_without_overwriting_intervening_changes() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.json");
+        for conflict in [false, true] {
+            fs::write(&path, b"old").unwrap();
+            let stamp = DiskStamp::read(&path).unwrap().unwrap();
+            let mut reader = Some(
+                File::options()
+                    .read(true)
+                    .share_mode(1)
+                    .open(&path)
+                    .unwrap(),
+            );
+            let mut pending = NamedTempFile::new_in(dir.path()).unwrap();
+            pending.write_all(b"new").unwrap();
+            let result = replace_checkpoint(pending, &path, &stamp, |_| {
+                drop(reader.take().unwrap());
+                assert_eq!(fs::read(&path).unwrap(), b"old");
+                if conflict {
+                    fs::write(&path, b"external").unwrap();
+                }
+            });
+            assert!(reader.is_none());
+            if conflict {
+                assert_eq!(result.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+                assert_eq!(fs::read(&path).unwrap(), b"external");
+            } else {
+                result.unwrap();
+                assert_eq!(fs::read(&path).unwrap(), b"new");
+            }
+        }
+    }
 
     #[test]
     fn utf16_round_trips_signatures_and_chunks_in_both_byte_orders() {

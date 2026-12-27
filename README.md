@@ -64,7 +64,7 @@ Learn how to [compare CSV files by ID](https://astricx.com/airedit/compare-csv/)
 
 ## Build from source
 
-You need Rust 1.89 or newer, CMake 3.28 or newer and a native C++ toolchain. Install Xcode Command Line Tools on macOS or Visual Studio Build Tools with Desktop development with C++ and the Windows SDK on Windows. On Ubuntu 24.04 install the following packages alongside Rust.
+You need Rust 1.89 or newer, CMake 3.28 or newer and a native C++ toolchain. Install Xcode Command Line Tools on macOS. On Windows use [the x64 MinGW toolchain](docs/guide.md#windows-build). On Ubuntu 24.04 install the following packages alongside Rust.
 
 ```sh
 sudo apt install build-essential cmake pkg-config libx11-dev libxext-dev libxft-dev libxinerama-dev libxcursor-dev libxfixes-dev libxrender-dev libxrandr-dev libpango1.0-dev libcairo2-dev libgl1-mesa-dev libglu1-mesa-dev
