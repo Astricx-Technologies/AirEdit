@@ -2314,6 +2314,13 @@ impl Editor {
 
     fn report_checkpoint(&mut self, result: std::io::Result<()>) -> bool {
         if let Err(error) = result {
+            if crate::PROFILE_START.get().is_some() {
+                eprintln!(
+                    "airedit checkpoint failed: {:?} {:?}",
+                    error.kind(),
+                    error.raw_os_error()
+                );
+            }
             self.ui
                 .notice(&format!("Session recovery unavailable: {error}"));
             self.checkpoint_error = true;
