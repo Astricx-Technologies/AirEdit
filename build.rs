@@ -116,6 +116,10 @@ fn build_editor_binding() {
             .file("src/buffer/viewport.cpp")
             .std("c++17");
     }
+    if os == "windows" {
+        println!("cargo:rerun-if-changed=packaging/windows/window_icon.cpp");
+        binding.file("packaging/windows/window_icon.cpp");
+    }
     binding.include(include).file("src/buffer/binding.cpp");
     // Match the pinned FLTK library for the line count on large files.
     if env::var("OPT_LEVEL").as_deref() == Ok("0") {

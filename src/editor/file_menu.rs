@@ -48,6 +48,7 @@ impl Editor {
             Item::command("Open File", Control::Document),
             Message::OpenPath(path.clone()),
         )];
+        self.table_action(&mut rows, &path);
         self.side_action(&mut rows, &path);
         rows.push((
             Item::command("Open in Hex Viewer", Control::Binary),
@@ -76,6 +77,20 @@ impl Editor {
             rows.push((
                 Item::command("Copy Relative Path", Control::Tree),
                 Message::CopyPath(relative.to_owned()),
+            ));
+        }
+    }
+
+    pub(super) fn table_action(&self, rows: &mut Rows, path: &Path) {
+        if crate::workbench::grid::is_delimited(path) {
+            let hint = if self.document().path.as_deref() == Some(path) {
+                Action::Table.hint(self.ui.profile.get())
+            } else {
+                ""
+            };
+            rows.push((
+                Item::command("Edit in Table", Control::Table).with_shortcut(hint),
+                Message::FileTarget(path.to_owned(), FileIntent::Table),
             ));
         }
     }
@@ -190,6 +205,13 @@ impl Editor {
             return;
         }
         match intent {
+            FileIntent::Table => {
+                let id = target.id;
+                self.activate(index);
+                if self.document().id == id {
+                    self.open_grid();
+                }
+            }
             FileIntent::ChooseComparison => {
                 self.activate(index);
                 self.open_compare();

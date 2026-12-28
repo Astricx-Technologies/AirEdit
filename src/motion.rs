@@ -189,6 +189,17 @@ pub(crate) struct Steps {
 }
 
 impl Steps {
+    /// A detent changes one point regardless of the OS lines-per-notch setting.
+    /// A trackpad emits many small deltas and can dispatch both axes separately.
+    pub(crate) fn font_step(&mut self, lines: i32, precise: Option<(f64, f64)>) -> i32 {
+        if let Some((_, dy)) = precise {
+            -self.advance(dy, 32).signum()
+        } else {
+            *self = Self::default();
+            -lines.signum()
+        }
+    }
+
     pub fn advance(&mut self, points: f64, unit: i32) -> i32 {
         if points == 0. || !points.is_finite() || unit <= 0 {
             return 0;
@@ -633,6 +644,18 @@ fn gesture_axis(dx: f64, dy: f64, horizontal: bool) -> (f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn font_zoom_uses_detents_or_accumulated_trackpad_points() {
+        let mut steps = Steps::default();
+        assert_eq!(steps.font_step(-3, None), 1);
+        assert_eq!(steps.font_step(120, None), -1);
+        assert_eq!(steps.font_step(0, None), 0);
+        assert_eq!(steps.font_step(-1, Some((0., -15.))), 0);
+        assert_eq!(steps.font_step(0, Some((80., 0.))), 0);
+        assert_eq!(steps.font_step(-1, Some((0., -17.))), 1);
+        assert_eq!(steps.font_step(1, Some((0., 100.))), -1);
+        assert_eq!(steps.font_step(-1, Some((0., -29.))), 0);
+    }
     #[test]
     fn precise_scroll_keeps_distance_across_rows_reversals_and_boundaries() {
         let start = View {

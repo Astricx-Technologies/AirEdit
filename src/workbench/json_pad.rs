@@ -376,6 +376,10 @@ impl JsonPad {
         self.dirty || self.observed != self.input.revision()
     }
 
+    pub fn wrapped(&self) -> bool {
+        self.wrap
+    }
+
     pub fn toggle_wrap(&mut self) -> bool {
         self.manual_wrap = true;
         self.set_wrap(!self.wrap);

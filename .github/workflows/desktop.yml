@@ -103,7 +103,9 @@ jobs:
           sh packaging/macos/bundle.sh
           codesign --verify --strict --verbose=2 dist/AirEdit.app
           test "$(plutil -extract CFBundleShortVersionString raw dist/AirEdit.app/Contents/Info.plist)" = "$APP_VERSION"
-          sh packaging/macos/dmg.sh dist/AirEdit-macOS-arm64.dmg
+          python3 -m pip install --target "$RUNNER_TEMP/dmg-tools" --require-hashes -r packaging/macos/requirements.txt
+          cp packaging/guides/AirEdit-macOS-Guide.pdf dist/
+          PYTHONPATH="$RUNNER_TEMP/dmg-tools" sh packaging/macos/dmg.sh dist/AirEdit-macOS-arm64.dmg
           hdiutil verify dist/AirEdit-macOS-arm64.dmg
       - name: Package Linux x86-64
         if: runner.os == 'Linux' && inputs.build_installers && env.APP_VERSION != ''
@@ -111,6 +113,7 @@ jobs:
           test "$(uname -m)" = x86_64
           cargo build --locked --release
           sh packaging/linux/package.sh target/release/airedit dist/AirEdit-Linux-amd64.deb "$APP_VERSION"
+          cp packaging/guides/AirEdit-Linux-Guide.pdf dist/
           dpkg-deb --info dist/AirEdit-Linux-amd64.deb
           dpkg-deb --contents dist/AirEdit-Linux-amd64.deb
       - name: Package Windows x64
@@ -129,9 +132,25 @@ jobs:
           python scripts/check-launcher.py "$binary"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $output = Join-Path $PWD 'dist/AirEdit-Windows-x64-Setup.exe'
+          Copy-Item packaging/guides/AirEdit-Windows-Guide.pdf dist/
           & $nsis "/DAPP_VERSION=$env:APP_VERSION" "/DAPP_BIN=$binary" "/DOUT_FILE=$output" packaging/windows/AirEdit.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (!(Test-Path $output)) { throw 'The Windows installer is missing' }
+      - name: Verify Windows Portable ZIP with the same editor as Setup
+        if: runner.os == 'Windows' && inputs.build_installers && env.APP_VERSION != ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/release-notices.py
+          if ($LASTEXITCODE) { throw 'Could not assemble notices' }
+          $env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-msvc'
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --component rustfmt
+          if ($LASTEXITCODE) { throw 'Missing MSVC Rust' }
+          rustfmt --edition 2024 --check packaging/windows/portable.rs
+          if ($LASTEXITCODE) { throw 'Format error' }
+          $editor = (Resolve-Path 'target/release/airedit.exe').Path
+          ./packaging/windows/portable.ps1 -Editor $editor -Notices dist/LICENSES.txt
+          ./packaging/windows/check-portable.ps1 -EditorPath $editor
       - name: Store platform installer
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.build_installers
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -143,6 +162,9 @@ jobs:
             dist/*.dmg
             dist/*.exe
             dist/*.deb
+            dist/*.pdf
+            dist/*.zip
+            dist/LICENSES.txt
 
   checksums:
     name: Assemble release files
@@ -159,7 +181,8 @@ jobs:
       - name: Check all three installers and calculate digests
         working-directory: dist
         run: |
-          sha256sum AirEdit-macOS-arm64.dmg AirEdit-Windows-x64-Setup.exe AirEdit-Linux-amd64.deb > SHA256SUMS.txt
+          sha256sum AirEdit-macOS-arm64.dmg AirEdit-Windows-x64-Setup.exe AirEdit-Linux-amd64.deb \
+            AirEdit-Windows-x64-Portable.zip LICENSES.txt AirEdit-{macOS,Windows,Linux}-Guide.pdf > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

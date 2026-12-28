@@ -27,14 +27,35 @@ pub(super) fn value(text: &str, range: &Range<usize>) -> String {
 
 pub(super) type ParsedRow = (usize, usize, usize, Vec<Range<usize>>);
 pub(super) fn rows(text: &str, sep: u8, limit: usize) -> Result<Vec<ParsedRow>, String> {
+    let mut rows = Vec::new();
+    visit_rows(text, sep, limit, usize::MAX, |start, end, cursor, cells| {
+        rows.push((start, end, cursor, std::mem::take(cells)));
+        Ok(())
+    })?;
+    Ok(rows)
+}
+
+// Reuse one scratch row when the caller only needs compact field offsets.
+pub(super) fn visit_rows(
+    text: &str,
+    sep: u8,
+    limit: usize,
+    max_columns: usize,
+    mut visit: impl FnMut(usize, usize, usize, &mut Vec<Range<usize>>) -> Result<(), String>,
+) -> Result<(), String> {
     let bytes = text.as_bytes();
     let mut cursor = usize::from(text.starts_with('\u{feff}')) * 3;
     let mut count = 0;
-    let mut rows = Vec::new();
+    let mut cells = Vec::new();
     while cursor < bytes.len() {
         let start = cursor;
-        let mut cells = Vec::new();
+        cells.clear();
         loop {
+            if cells.len() >= max_columns {
+                return Err(format!(
+                    "This table exceeds {max_columns} columns. Use the source tab."
+                ));
+            }
             count += 1;
             if count > limit {
                 return Err("Too many cells for this operation.".into());
@@ -52,11 +73,10 @@ pub(super) fn rows(text: &str, sep: u8, limit: usize) -> Result<Vec<ParsedRow>, 
                     cursor += 1;
                 }
             } else {
-                while cursor < bytes.len() && bytes[cursor] != sep && bytes[cursor] != b'\n' {
-                    if bytes[cursor] == b'"' {
-                        return Err("Quote inside an unquoted field.".into());
-                    }
-                    cursor += 1;
+                cursor = memchr::memchr3(sep, b'\n', b'"', &bytes[cursor..])
+                    .map_or(bytes.len(), |offset| cursor + offset);
+                if bytes.get(cursor) == Some(&b'"') {
+                    return Err("Quote inside an unquoted field.".into());
                 }
             }
             cells.push(from..cursor);
@@ -70,9 +90,9 @@ pub(super) fn rows(text: &str, sep: u8, limit: usize) -> Result<Vec<ParsedRow>, 
         if cursor < bytes.len() {
             cursor += 1
         }
-        rows.push((start, end, cursor, cells));
+        visit(start, end, cursor, &mut cells)?;
     }
-    Ok(rows)
+    Ok(())
 }
 
 pub(crate) fn matrix(text: &str, sep: u8) -> Result<Vec<Vec<String>>, String> {

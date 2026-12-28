@@ -1543,10 +1543,22 @@ impl Run {
         if !self.switched_commit
             && matches!(
                 self.state.as_str(),
-                "appearance-input" | "compare-spacing" | "theme-list"
+                "appearance-input"
+                    | "compare-spacing"
+                    | "theme-list"
+                    | "section-cycle"
+                    | "footer-controls"
+                    | "csv-large"
+                    | "csv-menu"
             )
         {
-            let ready = if self.state == "compare-spacing" {
+            let ready = if matches!(self.state.as_str(), "csv-large" | "csv-menu") {
+                self.check_csv(editor)?
+            } else if self.state == "footer-controls" {
+                self.check_footer_controls(editor)?
+            } else if self.state == "section-cycle" {
+                self.check_settings_sections(editor)?
+            } else if self.state == "compare-spacing" {
                 self.check_compare_spacing(editor)?
             } else {
                 self.check_appearance(editor)?
@@ -3576,15 +3588,10 @@ impl Run {
             if self.issued_at.elapsed() < Duration::from_millis(650) {
                 return Ok(false);
             }
-            // The safe wrapper asserts while FLTK has yet to create a tooltip window.
-            if unsafe { fltk_sys::misc::Fl_Tooltip_current_window() }.is_null() {
-                return Ok(false);
+            if !editor.ui.qa_hint_visible() {
+                return Err("The in-window tab hint disappeared".into());
             }
-            let mut tooltip = fltk::misc::Tooltip::current_window();
-            if !tooltip.visible() {
-                return Ok(false);
-            }
-            capture_client(&mut tooltip, &self.capture)?;
+            capture_client(&mut editor.ui.window, &self.capture)?;
             return Ok(true);
         }
         #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
@@ -4136,7 +4143,17 @@ impl Run {
             #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
             "compare-arrows" | "compare-spacing" => self.start_compare_input(editor)?,
             #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
-            "appearance-input" | "theme-list" => editor.action(Action::Settings),
+            "csv-large" | "csv-menu" => self.prepare_csv(editor).map_err(|e| e.to_string())?,
+            #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+            "footer-controls" => {
+                editor.set_editor_size(15);
+                if editor.word_wrap {
+                    editor.action(Action::ToggleWrap);
+                }
+                editor.update_status();
+            }
+            #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+            "appearance-input" | "theme-list" | "section-cycle" => editor.action(Action::Settings),
             "compare-input" => self.start_compare_input(editor)?,
             "compare-key" | "csv-key" | "saved-rule" => {
                 for side in 0..2 {
@@ -5129,6 +5146,37 @@ impl Run {
                 if !crate::motion::reduced() && !editor.ui.check_strip()? {
                     return Err("New tab did not start a transition".into());
                 }
+            }
+            "c-family" => {
+                use crate::icons::FileIcon;
+                let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+                let root = dir.path().canonicalize().map_err(|e| e.to_string())?;
+                for (name, body) in [
+                    ("Parser.c", "int main(void) { return 0; }"),
+                    ("Scanner.cpp", "#include <vector>"),
+                    ("Program.cs", "using System;"),
+                ] {
+                    let path = root.join(name);
+                    std::fs::write(&path, body).map_err(|e| e.to_string())?;
+                    let id = editor.next_id();
+                    editor.documents.push(Document::loaded(
+                        id,
+                        crate::files::load(&path, None).map_err(|e| e.to_string())?,
+                    ));
+                }
+                editor.root = Some(root);
+                editor.start_index();
+                editor.ui.set_project_open(true);
+                editor.activate(editor.documents.len() - 1);
+                editor.action(Action::SelectLanguage);
+                editor.ui.palette_input.set_value("c");
+                editor.refresh_palette(true);
+                for icon in [FileIcon::C, FileIcon::Cpp, FileIcon::CSharp] {
+                    if !(0..30).any(|index| editor.ui.qa_language_icon(index, icon)) {
+                        return Err(format!("Missing language picker icon {icon:?}"));
+                    }
+                }
+                self.scratch = Some(dir);
             }
             "language" => {
                 editor.action(Action::SelectLanguage);

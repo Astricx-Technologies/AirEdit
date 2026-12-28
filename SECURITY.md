@@ -10,6 +10,6 @@ Include the version, operating system, architecture, affected action, expected b
 
 Ordinary tabs can store recovery data locally. Scratchpads, previous file versions, saved snippets, folder edit history, search results and recorded macros may contain readable text. Use **New Private Tab** for a temporary draft. It skips session recovery and is excluded from Search Everywhere. A saved copy is an ordinary file. Private tabs cannot control system clipboard history, backups or other applications.
 
-Checking for updates is optional and disabled by default. An update check requests the public release feed from astricx.com. It sends no document contents or device identifier. The browser opens separately when you choose to view release details or downloads.
+Daily update checks are on by default. Turn them off in **Settings → Advanced → Check daily for updates**. Downloads and installation are manual. An update check requests the public release feed from astricx.com. It sends no document contents or device identifier. The browser opens separately when you choose to view release details or downloads.
 
 Run Git and language tools only for projects you trust. An external language server receives text from the active document. Check the release notes for platform signing status and compare the downloaded file against the published checksums.

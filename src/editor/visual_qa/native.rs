@@ -372,6 +372,31 @@ unsafe extern "C" {
     static mut EVENT_DY: i32;
 }
 
+pub(super) fn zoom_over(window: &Window, x: i32, y: i32, dy: i32) -> bool {
+    unsafe extern "C" {
+        #[link_name = "_ZN2Fl7e_stateE"]
+        static mut STATE: i32;
+    }
+    // SAFETY: use the same local synchronous event dispatch as wheel_over.
+    unsafe {
+        let prior = STATE;
+        STATE = fltk::enums::Shortcut::Meta.bits();
+        let handled = wheel_over(window, x, y, 0, dy);
+        STATE = prior;
+        handled
+    }
+}
+
+pub(crate) fn hover_over(window: &Window, x: i32, y: i32) {
+    // SAFETY: no OS pointer movement. Restore coordinates immediately.
+    unsafe {
+        let prior = (EVENT_X, EVENT_Y);
+        (EVENT_X, EVENT_Y) = (x, y);
+        window.clone().handle_event(fltk::enums::Event::Move);
+        (EVENT_X, EVENT_Y) = prior;
+    }
+}
+
 pub(super) fn wheel_over(window: &Window, x: i32, y: i32, dx: i32, dy: i32) -> bool {
     // SAFETY: dispatch synchronously in this process on the FLTK UI thread.
     // Restore the event state before returning to the driver.

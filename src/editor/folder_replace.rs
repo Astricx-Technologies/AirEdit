@@ -231,6 +231,18 @@ impl Editor {
         }
     }
 
+    pub(super) fn detach_folder_search(&mut self, root: &Path) {
+        if self
+            .folder_state
+            .root
+            .as_ref()
+            .is_some_and(|path| path.starts_with(root))
+        {
+            self.folder_event(Event::Close);
+            self.folder_state.root = None;
+        }
+    }
+
     fn invalidate_folder(&mut self) {
         let state = &mut self.folder_state;
         if let Some(cancel) = state.scan.take() {

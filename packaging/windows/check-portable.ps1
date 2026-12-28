@@ -1,20 +1,24 @@
 # Test a fully extracted copy, including when moved and launched from a different directory.
+param([string]$EditorPath = 'payload/AirEdit.exe')
 $ErrorActionPreference = 'Stop'
 $archive = Resolve-Path 'dist/AirEdit-Windows-x64-Portable.zip'
 $dir = Join-Path $env:RUNNER_TEMP 'Portable checks 東京 & files'
 Expand-Archive -LiteralPath $archive -DestinationPath $dir
 $folder = Join-Path $dir 'AirEdit Portable'
 $editor = Join-Path $folder 'App/AirEdit.exe'
-if ((Get-FileHash -LiteralPath $editor).Hash -ne (Get-FileHash 'payload/AirEdit.exe').Hash) {
+if ((Get-FileHash -LiteralPath $editor).Hash -ne (Get-FileHash -LiteralPath $EditorPath).Hash) {
     throw 'Different editor in ZIP'
 }
-if ((Get-ChildItem -LiteralPath $folder -Recurse -File).Count -ne 3) { throw 'Unexpected ZIP payload' }
+if ((Get-ChildItem -LiteralPath $folder -Recurse -File).Count -ne 4) { throw 'Unexpected ZIP payload' }
+if ((Get-FileHash -LiteralPath "$folder/Start Here.pdf").Hash -ne (Get-FileHash 'packaging/guides/AirEdit-Windows-Guide.pdf').Hash) {
+    throw 'Incorrect portable guide'
+}
 $env:AIREDIT_STATE_DIR = Join-Path $dir 'normal'
 $document = Join-Path $dir 'sample & test 東京.txt'
 Set-Content -LiteralPath $document 'Portable profile test'
 function Test-PortableWindow([string]$root, [bool]$withDocument) {
     $launcher = Join-Path $root 'AirEdit.exe'
-    if ((Get-Item -LiteralPath $launcher).VersionInfo.ProductVersion -ne '1.0.0') { throw 'Missing version' }
+    if ((Get-Item -LiteralPath $launcher).VersionInfo.ProductVersion -ne '1.0.1') { throw 'Missing version' }
     $options = @{FilePath=$launcher; PassThru=$true; WorkingDirectory=$dir}
     if ($withDocument) { $options.ArgumentList = '-- "' + $document + '"' }
     $process = Start-Process @options

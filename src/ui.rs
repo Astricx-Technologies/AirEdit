@@ -2,6 +2,8 @@ mod breadcrumbs;
 #[cfg(target_os = "macos")]
 pub(crate) mod composition;
 mod editor_widget;
+mod footer;
+mod hints;
 mod inspector;
 
 /// Position in the displayed buffer. Unstyled documents need a second
@@ -250,10 +252,14 @@ pub struct Ui {
     project: project::Project,
     dock_height: i32,
     workbench_active: bool,
+    hints: Rc<hints::Hints>,
+    zoom_area: Rc<Cell<(i32, i32, i32, i32)>>,
     compact: bool,
     tab_view: Group,
     tab_height: i32,
     indent_status: Button,
+    wrap_status: Button,
+    branch_name: String,
     indent_rules: Option<crate::indent::Indent>,
     slots: Vec<TabSlot>,
     strip: tab_motion::Strip,
@@ -267,6 +273,8 @@ pub struct Ui {
     branch: Button,
     document_bar: Frame,
     document_path: breadcrumbs::Bar,
+    edit_table: Button,
+    delimited_document: bool,
     locations: [Button; 2],
     large_label: Frame,
     large_buttons: Vec<Button>,
@@ -338,8 +346,19 @@ impl Ui {
 
         let mut window = Window::new(100, 95, 1180, 740, "AirEdit");
         window.set_xclass("AirEdit");
+        #[cfg(all(windows, indexed_binding))]
+        let native_icons = {
+            unsafe extern "C" {
+                fn airedit_window_icons(window: *mut std::ffi::c_void) -> bool;
+            }
+            // SAFETY: the window is alive on the FLTK thread and the binding
+            // copies both icon sizes synchronously before the window is shown.
+            unsafe { airedit_window_icons(window.as_widget_ptr().cast()) }
+        };
+        #[cfg(all(not(target_os = "macos"), not(all(windows, indexed_binding))))]
+        let native_icons = false;
         #[cfg(not(target_os = "macos"))]
-        {
+        if !native_icons {
             let icon = fltk::image::PngImage::from_data(include_bytes!(
                 "../assets/app-icon/airedit-64.png"
             ))
@@ -455,7 +474,6 @@ impl Ui {
                 let (x, y, w, h) = (widget.x(), widget.y(), widget.w(), widget.h());
                 let close_hovered = drawn_close_hover.get();
                 let close_focused = appearance::focused(&close_target);
-                let hovered = appearance::hovered(widget) || close_hovered;
                 let focused = appearance::focused(widget);
                 let emphasis = drawn_hover.get().value();
                 let active = drawn_active.get();
@@ -485,11 +503,7 @@ impl Ui {
                         d::set_draw_color(p.line);
                         d::draw_rectf(x, y + 6, 1, h - 12);
                     }
-                    if hovered
-                        || focused
-                        || widget.value()
-                        || pointer.pressed(body_id.get())
-                        || emphasis > 0.
+                    if focused || widget.value() || pointer.pressed(body_id.get()) || emphasis > 0.
                     {
                         d::set_draw_color(tab_background);
                         appearance::fill_rounded(x + 1, y + 1, w - 3, h - 2, 6);
@@ -588,13 +602,7 @@ impl Ui {
                 }
             });
             body.super_handle_first(false);
-            let body_hover = hover.clone();
             body.handle(move |widget, event| {
-                if matches!(event, Event::Enter | Event::Leave) {
-                    let inside = event == Event::Enter || app::event_inside_widget(widget);
-                    crate::motion::Hover::retarget(&body_hover, widget, inside);
-                    appearance::redraw_region(widget, 0);
-                }
                 if matches!(event, Event::Focus | Event::Unfocus) {
                     appearance::redraw_region(widget, 0);
                 }
@@ -611,22 +619,9 @@ impl Ui {
                 if event == Event::Push {
                     press.set(close_id.get());
                 }
-                if matches!(event, Event::Enter | Event::Leave) {
-                    close_hover.set(event == Event::Enter);
-                    crate::motion::Hover::retarget(
-                        &hover,
-                        &tab,
-                        event == Event::Enter || app::event_inside_widget(&tab),
-                    );
-                }
                 if matches!(
                     event,
-                    Event::Enter
-                        | Event::Leave
-                        | Event::Focus
-                        | Event::Unfocus
-                        | Event::Push
-                        | Event::Released
+                    Event::Focus | Event::Unfocus | Event::Push | Event::Released
                 ) {
                     appearance::redraw_region(&tab, 0);
                 }
@@ -827,6 +822,17 @@ impl Ui {
             button
         });
         let document_path = breadcrumbs::Bar::new(sender, &colors);
+        let mut edit_table = action_button(
+            "Edit in Table",
+            Some(Control::Table),
+            ButtonLook::Quiet,
+            Action::Table,
+            sender,
+            &colors,
+        );
+        edit_table
+            .set_tooltip(&Action::Table.tooltip("Edit CSV or TSV as a table", initial_profile));
+        edit_table.hide();
         let large_label = label("");
         let large_buttons = [
             ("", Action::LargePrevious),
@@ -900,7 +906,7 @@ impl Ui {
         let mut split_divider = split_sizing.grip(&colors);
         split_divider.hide();
 
-        let project = project::Project::new(sender, &colors);
+        let project = project::Project::new(sender, &colors, profile.clone());
         let minimap = minimap::Minimap::new(sender, &colors);
         window.remove(&find_group);
         window.add(&find_group);
@@ -914,10 +920,17 @@ impl Ui {
         let mut notice = label("");
         notice.set_label_type(fltk::enums::LabelType::None);
         let notice_palette = transitions.chrome.clone();
+        let footer_hint = footer::Hint::default();
+        let hint = footer_hint.clone();
         notice.draw(move |frame| {
             d::set_draw_color(notice_palette.get().chrome);
             d::draw_rectf(frame.x(), frame.y(), frame.w(), frame.h());
-            let label = frame.label();
+            let mut label = frame.label();
+            if label != NO_RECOVERY_NOTICE
+                && let Some(help) = hint.get()
+            {
+                label = help.to_owned();
+            }
             if label.is_empty() || frame.w() < 16 {
                 return;
             }
@@ -955,7 +968,17 @@ impl Ui {
             sender,
             &colors,
         );
-        indent_status.set_tooltip("Change indentation");
+        footer::control(&mut indent_status, &colors, &footer_hint, &notice, false);
+        let mut wrap_status = action_button(
+            "Word wrap off",
+            Some(Control::Wrap),
+            ButtonLook::Quiet,
+            Action::ToggleWrap,
+            sender,
+            &colors,
+        );
+        footer::control(&mut wrap_status, &colors, &footer_hint, &notice, true);
+        wrap_status.hide();
         let encoding = action_button(
             "UTF-8",
             None,
@@ -1312,6 +1335,11 @@ impl Ui {
         let floating_settings = settings_surface.clone();
         let mut floating_find = find_group.clone();
         let mut floating_palette = palette_group.clone();
+        fltk::misc::Tooltip::disable();
+        let hints = Rc::new(hints::Hints::default());
+        let draw_hints = hints.clone();
+        let hint_palette = colors.clone();
+        let event_hints = hints.clone();
         let painted = tab_strip_motion.painted.clone();
         window.draw(move |window| {
             #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
@@ -1329,6 +1357,7 @@ impl Ui {
                     window.draw_child(&mut floating_palette);
                 }
             }
+            draw_hints.draw(hint_palette.get());
             if !painted.replace(true) {
                 crate::startup_mark("first frame");
             }
@@ -1350,9 +1379,14 @@ impl Ui {
         let escape_capture = capturing.clone();
         let escape_writing = writing.clone();
         let strip = tab_view.clone();
+        let zoom_area = Rc::new(Cell::new((0, 0, 0, 0)));
+        let document_area = zoom_area.clone();
+        let mut zoom_wheel = crate::motion::Steps::default();
         let mut tab_wheel = tab_scroll::Gesture::default();
         let mut focus_before_hide = None;
+        let mut tab_hit: Option<(usize, bool)> = None;
         window.handle(move |window, event| {
+            event_hints.handle(window, event);
             // FLTK clears focus after delivering Hide. Preserve the exact
             // field or pane unless the user has since focused another widget.
             if event == Event::Hide {
@@ -1451,6 +1485,34 @@ impl Ui {
                 }
                 return false;
             }
+            if event == Event::MouseWheel && !shortcut_palette.get() {
+                let (left, top, right, bottom) = document_area.get();
+                let primary = if cfg!(target_os = "macos") {
+                    app::is_event_command()
+                } else {
+                    app::is_event_ctrl()
+                };
+                if primary
+                    && !app::is_event_shift()
+                    && !app::is_event_alt()
+                    && (left..right).contains(&app::event_x())
+                    && (top..bottom).contains(&app::event_y())
+                {
+                    let delta = zoom_wheel.font_step(
+                        app::event_dy_value(),
+                        crate::motion::precise_scroll_points(),
+                    );
+                    if delta != 0 {
+                        sender.send(Message::Do(if delta > 0 {
+                            Action::FontIncrease
+                        } else {
+                            Action::FontDecrease
+                        }));
+                    }
+                    return true;
+                }
+                zoom_wheel = Default::default();
+            }
             if event == Event::MouseWheel
                 && strip.visible()
                 && !shortcut_palette.get()
@@ -1472,19 +1534,50 @@ impl Ui {
                 }
             }
             appearance::record_input(event);
+            // A close target overlaps its parent tab. Resolve both in window
+            // coordinates once, before FLTK sends separate child enter/leave
+            // events. Never sample the last event coordinates during a paint.
             if matches!(
                 event,
-                Event::Move | Event::Drag | Event::Leave | Event::Unfocus
+                Event::Move
+                    | Event::Enter
+                    | Event::Drag
+                    | Event::Leave
+                    | Event::Unfocus
+                    | Event::Hide
+                    | Event::Push
             ) {
-                let leaving = matches!(event, Event::Leave | Event::Unfocus);
-                for (tab, state, close, close_hover) in &tab_hover_states {
-                    if leaving || !app::event_inside_widget(tab) {
-                        crate::motion::Hover::retarget(state, tab, false);
+                let over_strip = matches!(event, Event::Enter | Event::Move | Event::Drag)
+                    && strip.visible()
+                    && !shortcut_palette.get()
+                    && app::event_inside_widget(&strip);
+                let hit = if over_strip {
+                    tab_hover_states
+                        .iter()
+                        .enumerate()
+                        .find_map(|(i, (tab, _, close, _))| {
+                            (tab.visible() && app::event_inside_widget(tab))
+                                .then(|| (i, close.visible() && app::event_inside_widget(close)))
+                        })
+                } else {
+                    None
+                };
+                if hit != tab_hit {
+                    if let Some((old, _)) = tab_hit {
+                        let (tab, state, _, close_hover) = &tab_hover_states[old];
+                        if hit.is_none_or(|(i, _)| i != old) {
+                            crate::motion::Hover::retarget(state, tab, false);
+                            close_hover.set(false);
+                        }
                     }
-                    if close_hover.get() && (leaving || !app::event_inside_widget(close)) {
-                        close_hover.set(false);
-                        appearance::redraw_region(tab, 0);
+                    if let Some((i, over_close)) = hit {
+                        let (tab, state, _, close_hover) = &tab_hover_states[i];
+                        crate::motion::Hover::retarget(state, tab, true);
+                        if close_hover.replace(over_close) != over_close {
+                            appearance::redraw_region(tab, 0);
+                        }
                     }
+                    tab_hit = hit;
                 }
             }
             if event == Event::Focus {
@@ -1584,10 +1677,14 @@ impl Ui {
             project,
             dock_height: 0,
             workbench_active: false,
+            zoom_area,
+            hints,
             compact: false,
             tab_view,
             tab_height: TABS,
             indent_status,
+            wrap_status,
+            branch_name: String::new(),
             indent_rules: Some(Default::default()),
             slots,
             strip: tab_strip_motion,
@@ -1601,6 +1698,8 @@ impl Ui {
             branch,
             document_bar,
             document_path,
+            edit_table,
+            delimited_document: false,
             locations,
             large_label,
             large_buttons,
@@ -1659,15 +1758,7 @@ impl Ui {
     pub fn apply_theme(&mut self, p: Palette, label: &str) {
         self.transition_theme(p);
         let previous = self.colors.replace(p);
-        use fltk::misc::Tooltip;
         appearance::install_border_box();
-        Tooltip::set_color(p.chrome);
-        Tooltip::set_text_color(p.ink);
-        Tooltip::set_font(Font::Helvetica);
-        Tooltip::set_font_size(12);
-        Tooltip::set_margin_width(9);
-        Tooltip::set_margin_height(5);
-        Tooltip::set_delay(0.5);
         for editor in [&mut self.editor, &mut self.other_editor] {
             editor.set_color(p.paper);
             editor.set_text_color(p.ink);
@@ -1902,6 +1993,8 @@ impl Ui {
         }
         self.update_find_hints();
         self.document_path.update_hint(profile);
+        self.edit_table
+            .set_tooltip(&Action::Table.tooltip("Edit CSV or TSV as a table", profile));
         for (button, (label, action)) in self.locations.iter_mut().zip([
             ("Navigate Back", Action::Back),
             ("Navigate Forward", Action::Forward),
@@ -2121,14 +2214,16 @@ impl Ui {
     }
 
     pub fn set_branch(&mut self, branch: Option<&str>) {
-        if let Some(name) = branch {
-            self.branch.set_label(name);
-            self.branch.set_tooltip("Open Git History");
-            self.branch.show();
-        } else {
-            self.branch.hide();
+        let name = branch.unwrap_or_default();
+        if self.branch_name == name {
+            return;
         }
-        self.layout();
+        self.branch_name = name.to_owned();
+        self.branch
+            .set_tooltip(&format!("Open Git History · {name}"));
+        set_visible(&mut self.branch, !name.is_empty());
+        self.layout_footer(self.window.w(), self.footer.y());
+        appearance::redraw_region(&self.footer, 0);
     }
 
     pub fn mount_settings(&mut self, group: &Group) {
@@ -2246,6 +2341,79 @@ impl Ui {
     }
 
     #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+    pub fn qa_footer_checks(&mut self) -> Result<(), String> {
+        let branch = "feature/JI-351-shipments-and-tracking";
+        self.set_branch(Some(branch));
+        if self.branch.label() != branch || self.branch.x() + self.branch.w() > self.notice.x() {
+            return Err(format!(
+                "Branch clipped: {} at {}",
+                self.branch.label(),
+                self.branch.w()
+            ));
+        }
+        let wide = self.branch.w();
+        self.set_branch(Some("main"));
+        if self.branch.w() >= wide {
+            return Err("Branch did not shrink".into());
+        }
+        self.set_branch(Some(branch));
+        if !self.indent_status.visible()
+            || self.indent_status.tooltip().is_some_and(|s| !s.is_empty())
+        {
+            return Err("Auto is missing or has a native tooltip".into());
+        }
+        for _ in 0..12 {
+            self.indent_status.handle_event(Event::Enter);
+            self.indent_status.handle_event(Event::Leave);
+        }
+        let slot = self.slots.first().ok_or("No tab")?;
+        let (x, y) = (slot.close.x() + 7, slot.close.y() + 7);
+        for _ in 0..12 {
+            crate::editor::visual_qa::native::hover_over(&self.window, x, y);
+            if !slot.close_hover.get() {
+                return Err("Close hover missing".into());
+            }
+            crate::editor::visual_qa::native::hover_over(&self.window, x - 45, y);
+            if slot.close_hover.get() {
+                return Err("Stale close hover".into());
+            }
+        }
+        crate::editor::visual_qa::native::hover_over(&self.window, x, y + 120);
+        Ok(())
+    }
+
+    #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+    pub(crate) fn qa_table_button(&self) -> Result<(i32, i32), String> {
+        let b = &self.edit_table;
+        if !b.visible()
+            || b.x() < self.document_path.field.x() + self.document_path.field.w()
+            || b.x() + b.w() > self.window.w()
+        {
+            return Err("Table action is missing or overlaps the path.".into());
+        }
+        Ok((b.x() + b.w() / 2, b.y() + b.h() / 2))
+    }
+
+    #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+    pub fn qa_wrap(&self, on: bool) -> Result<(i32, i32), String> {
+        let b = &self.wrap_status;
+        if !b.visible()
+            || b.value() != on
+            || b.w() < 20
+            || b.x() + b.w() > self.encoding.x()
+            || self.status.x() + self.status.w() > b.x()
+        {
+            return Err(format!(
+                "Wrap visible={}, value={}, expected={on}, w={}",
+                b.visible(),
+                b.value(),
+                b.w()
+            ));
+        }
+        Ok((b.x() + b.w() / 2, b.y() + b.h() / 2))
+    }
+
+    #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
     pub fn qa_indent_button(&self) -> (i32, i32) {
         let b = &self.indent_status;
         (b.x() + b.w() / 2, b.y() + b.h() / 2)
@@ -2308,15 +2476,24 @@ impl Ui {
             .map(|slot| slot.close.clone())
     }
 
-    pub fn qa_show_tooltip(&self) {
+    pub fn qa_show_tooltip(&mut self) {
         let close = &self.slots[0].close;
-        // FLTK retains the pointer until it dismisses this QA tooltip.
-        static TIP: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
-        let tip = TIP.get_or_init(|| {
-            std::ffi::CString::new(close.tooltip().expect("Missing close tooltip"))
-                .expect("Invalid close tooltip")
-        });
-        fltk::misc::Tooltip::enter_area(close, 0, 0, close.w(), close.h(), tip);
+        self.hints.show(
+            &mut self.window,
+            close.as_base_widget(),
+            close.x(),
+            close.y() + close.h(),
+        );
+    }
+
+    pub fn qa_hint_visible(&self) -> bool {
+        self.hints.visible()
+    }
+
+    pub(crate) fn clear_project(&mut self) {
+        self.project.clear_folder();
+        self.set_project_open(false);
+        self.set_branch(None);
     }
 
     pub fn begin_project_index(&mut self, root: &std::path::Path) {
@@ -2384,6 +2561,7 @@ impl Ui {
     }
 
     pub fn layout(&mut self) {
+        self.hints.clear(&mut self.window);
         let (width, height) = (self.window.w(), self.window.h());
         let window_width = width;
         self.size = (width, height);
@@ -2407,6 +2585,7 @@ impl Ui {
         self.project
             .place(self.tab_height, inset, bottom, width, self.colors.get());
         let width = self.place_inspector(inset, bottom);
+        self.zoom_area.set((inset, self.tab_height, width, bottom));
         set_visible(&mut self.editor, show_editor);
         set_visible(&mut self.other_editor, show_split);
         set_visible(&mut self.split_divider, show_split);
@@ -2420,6 +2599,8 @@ impl Ui {
             (show_path || show_large) && !inline,
         );
         let show_navigation = show_path && !show_large;
+        let can_table = show_navigation && self.delimited_document;
+        set_visible(&mut self.edit_table, can_table);
         for button in &mut self.locations {
             set_visible(button, show_navigation);
         }
@@ -2453,7 +2634,15 @@ impl Ui {
             } else {
                 14
             };
-            let reserve = if show_large { 612 } else { 10 };
+            let reserve = if show_large {
+                612
+            } else if can_table {
+                self.edit_table
+                    .resize(width - 132, tabs_end + 1, 124, doc_height - 3);
+                140
+            } else {
+                10
+            };
             self.document_path.field.resize(
                 inset + offset,
                 tabs_end,
@@ -2693,8 +2882,6 @@ impl Ui {
     fn layout_footer(&mut self, width: i32, bottom: i32) {
         self.footer.resize(0, bottom, width, FOOTER);
         self.theme.resize(10, bottom + 2, 29, 25);
-        self.branch.resize(44, bottom + 1, 108, FOOTER - 2);
-        let mut notice_left = if self.branch.visible() { 158 } else { 47 };
         d::set_font(Font::Helvetica, 13);
         let language_width = (d::width(&self.language.label()).ceil() as i32 + 51)
             .clamp(84, if width >= 840 { 148 } else { 116 });
@@ -2703,8 +2890,30 @@ impl Ui {
         // longer encodings room without moving the controls to their right.
         let encoding_width = (d::width(&self.encoding.label()).ceil() as i32 + 14).max(72);
         let metadata_extra = extra + encoding_width - 72;
+        let wrap_width = if self.wrap_status.visible() { 32 } else { 0 };
+        let compact = width - metadata_extra - wrap_width < 884;
+        let update_width = if compact { 89 } else { 151 };
+        let mut notice_left = 47;
+        if self.branch.visible() {
+            let reserved = if self.language.label().is_empty() {
+                220
+            } else {
+                465 + metadata_extra + wrap_width
+            } + if self.update_notice.visible() {
+                update_width + 6
+            } else {
+                0
+            };
+            let name = &self.branch_name;
+            let branch_width = footer::branch_width(d::width(name).ceil() as i32, width, reserved);
+            let caption = path_tail(name, branch_width - 46);
+            if self.branch.label() != caption {
+                self.branch.set_label(&caption);
+            }
+            self.branch.resize(44, bottom + 1, branch_width, FOOTER - 2);
+            notice_left = 50 + branch_width;
+        }
         if self.update_notice.visible() {
-            let compact = width - metadata_extra < 884;
             let label = if compact {
                 "Update"
             } else {
@@ -2713,7 +2922,7 @@ impl Ui {
             if self.update_notice.label() != label {
                 self.update_notice.set_label(label);
             }
-            let size = if compact { 89 } else { 151 };
+            let size = update_width;
             self.update_notice
                 .resize(notice_left, bottom + 1, size, FOOTER - 2);
             notice_left += size + 6;
@@ -2727,7 +2936,8 @@ impl Ui {
         } else {
             0
         };
-        let status_left = (width - 465 - metadata_extra - offset_room).max(notice_left + 6);
+        let status_left =
+            (width - 465 - metadata_extra - offset_room - wrap_width).max(notice_left + 6);
         self.notice.resize(
             notice_left,
             bottom + 1,
@@ -2748,10 +2958,12 @@ impl Ui {
             return;
         }
         let encoding_left = width - 313 - metadata_extra + freed;
+        self.wrap_status
+            .resize(encoding_left - 32, bottom + 2, 29, 25);
         self.status.resize(
             status_left,
             bottom + 1,
-            (encoding_left - status_left - 6).max(1),
+            (encoding_left - wrap_width - status_left - 6).max(1),
             FOOTER - 2,
         );
         self.encoding
@@ -2840,6 +3052,9 @@ impl Ui {
         large: Option<PageInfo>,
     ) {
         self.large_mode = large.is_some();
+        self.delimited_document = path
+            .as_deref()
+            .is_some_and(crate::workbench::grid::is_delimited);
         self.document_path.set(path, root, self.profile.get());
         if let Some(page) = large {
             self.page_only = page.page_only;
@@ -2882,6 +3097,23 @@ impl Ui {
         }
     }
 
+    pub fn set_wrap_status(&mut self, mode: Option<bool>) {
+        let visible = mode.is_some();
+        if let Some(on) = mode
+            && self.wrap_status.value() != on
+        {
+            self.wrap_status.set_value(on);
+            self.wrap_status
+                .set_label(if on { "Word wrap on" } else { "Word wrap off" });
+            self.wrap_status.redraw();
+        }
+        if self.wrap_status.visible() != visible {
+            set_visible(&mut self.wrap_status, visible);
+            self.layout_footer(self.window.w(), self.footer.y());
+            appearance::redraw_region(&self.footer, 0);
+        }
+    }
+
     pub fn set_indent_status(&mut self, indent: Option<crate::indent::Indent>) {
         if self.indent_rules == indent {
             return;
@@ -2889,10 +3121,6 @@ impl Ui {
         self.indent_rules = indent;
         if let Some(rules) = indent {
             self.indent_status.set_label(&rules.label());
-            self.indent_status.set_tooltip(&format!(
-                "Change indentation · Tab width {}",
-                rules.tab_width
-            ));
             self.indent_status.show();
         } else {
             self.indent_status.hide();
@@ -3984,7 +4212,7 @@ pub(crate) fn action_icon(action: Action) -> Control {
         Remap | SelectProfile | Profile(_) | ResetBindings | AssignMacro | CaptureKey => {
             Control::Keyboard
         }
-        Close | CloseOthers | CloseRight | Quit | HideFind => Control::Close,
+        CloseFolder | Close | CloseOthers | CloseRight | Quit | HideFind => Control::Close,
         ReopenTab | Timeline | LocalHistory | ToggleHistory => Control::History,
         Undo | UndoLines | UndoBatch => Control::Undo,
         Redo => Control::Redo,

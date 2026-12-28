@@ -719,6 +719,7 @@ impl Editor {
             Message::CompareCopy => self.copy_comparison(),
             Message::CopyCells(id) => self.copy_cells(id),
             Message::PasteCells(id) => self.paste_cells(id, None),
+            Message::TableIndexed(id, result) => self.finish_table_index(id, *result),
             Message::CellsPrepared(id, prepared) => self.finish_cell_paste(id, *prepared),
             Message::EditCell(id, r, c) => self.edit_cell(id, r, c, None),
             Message::Transfer(request) => self.transfer(request, None),
@@ -1199,6 +1200,7 @@ impl Editor {
             Action::Open => self.choose_open(None),
             Action::OpenEncoded => self.choose_encoding(true),
             Action::OpenFolder => self.choose_folder(),
+            Action::CloseFolder => self.close_folder(),
             Action::NewProjectFile => self.begin_create(None, crate::workspace::create::Kind::File),
             Action::NewProjectFolder => {
                 self.begin_create(None, crate::workspace::create::Kind::Folder)
@@ -1824,6 +1826,16 @@ impl Editor {
             .indent_target()
             .map(|(index, _)| self.documents[index].buffer.indent());
         self.ui.set_indent_status(indent);
+        let doc = self.document();
+        let wrapping = if let Some(page) = self.pages.get(&doc.id) {
+            page.json_pad.as_ref().map(|pad| pad.wrapped())
+        } else {
+            (doc.large.is_none()
+                && !self.ui.writing.get()
+                && doc.buffer.len() as u64 <= crate::large::AUTO_PAGE_BYTES)
+                .then_some(self.ui.wrap_modes()[0])
+        };
+        self.ui.set_wrap_status(wrapping);
         let document = self.document();
         let icon = document
             .language
