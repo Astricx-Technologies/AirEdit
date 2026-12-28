@@ -14,7 +14,7 @@ Profiles cover selected bindings. AirEdit does not install other editors’ exte
 
 ## Navigate by keyboard
 
-Use F6 and Shift+F6 to move between panes. In Settings, arrows select a section, Tab enters it, Space toggles a switch and Esc returns to the editor. **Unreleased** — press ⌘F or Ctrl+F in Settings to search, then choose a result to focus it.
+Use F6 and Shift+F6 to move between panes. In Settings, arrows select a section, Tab enters it, Space toggles a switch and Esc returns to the editor. Press ⌘F or Ctrl+F in Settings to search, then choose a result to focus it.
 
 ## What feels different
 

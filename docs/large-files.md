@@ -15,7 +15,7 @@
 - **Edit Entire Large File** loads the complete document when it fits. Use this for ordinary undo, redo or whole-file replacements. Open other supported encodings explicitly with **Open with Encoding** within the whole-file limits.
 - **Edit Page** opens a separate draft. Page boundaries can fall inside a record. Review the surrounding text and use Undo in the draft. **Save As** keeps a separate copy of the draft. **Save** asks whether to **Apply** the change to the original file.
 - Applying streams the original prefix, replacement and suffix to a temporary file in the same folder. Allow space for the full new file. Stop writers first. A changed source or mixed line endings on the edited page can prevent applying. Keep a backup if you need to undo the replacement later.
-- **Unreleased** — The page bar indicates the mode and size. The save confirmation estimates the temporary space required. AirEdit checks available space where supported, then reports progress and an estimated time remaining. Concurrent writes and quotas can still cause a save to fail.
+- The page bar indicates the mode and size. The save confirmation estimates the temporary space required. AirEdit checks available space where supported, then reports progress and an estimated time remaining. Concurrent writes and quotas can still cause a save to fail.
 
 ## Watch a growing log
 
@@ -23,7 +23,7 @@ Choose **Follow Log File…** and filter by text or regex. Turn off **Follow lat
 
 ## Limits by operation
 
-These are AirEdit 1.0.4 limits. MiB and KiB are binary units. A GB in the examples is 1,000,000,000 bytes.
+These are AirEdit 1.0.5 limits. MiB and KiB are binary units. A GB in the examples is 1,000,000,000 bytes.
 
 | Operation | Scope |
 | --- | --- |

@@ -43,7 +43,7 @@ Installation guides · [macOS](packaging/guides/AirEdit-macOS-Guide.pdf) · [Win
 
 Before installing, compare the full SHA-256 digest for your filename with [SHA256SUMS.txt](https://github.com/Astricx-Technologies/AirEdit/releases/latest/download/SHA256SUMS.txt). See the [verification commands](https://github.com/Astricx-Technologies/AirEdit/blob/v1.0.0/docs/releases.md#check-the-file-you-downloaded). If the values differ, stop and report the mismatch.
 
-**Testing coverage.** We tested the read-only disk image on macOS. We checked both Linux packages under X11 in a container, using extraction for the AppImage. The Windows installer and Portable ZIP contain the same editor binary. We tested installation, launch and recovery on Windows Server 2025, including reopening the portable copy after moving its folder. Physical Windows and Linux desktops remain untested.
+**Testing coverage for 1.0.4.** We tested the read-only disk image on macOS. We checked both Linux packages under X11 in a container, using extraction for the AppImage. The Windows installer and Portable ZIP contain the same editor binary. We tested installation, launch and recovery on Windows Server 2025, including reopening the portable copy after moving its folder. Physical Windows and Linux desktops remain untested.
 
 ## Take a quick tour
 
