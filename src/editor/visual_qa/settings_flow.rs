@@ -420,6 +420,15 @@ impl Run {
                 if grid.summary() != dims {
                     return Err(format!("Unexpected table size {:?}", grid.summary()));
                 }
+                editor
+                    .ui
+                    .qa_page_status(&format!("{} rows · {} columns", dims.0, dims.1))?;
+                let table = grid.qa_table();
+                fltk::draw::set_font(fltk::enums::Font::Helvetica, 13);
+                if fltk::draw::width(&dims.0.to_string()) > f64::from(table.row_header_width() - 14)
+                {
+                    return Err("Last row number was clipped".into());
+                }
                 grid.qa_table().set_selection(row, 1, row, 1);
                 let expected = if self.review_step == 3 {
                     "101.990"

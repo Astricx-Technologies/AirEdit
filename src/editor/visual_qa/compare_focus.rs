@@ -12,11 +12,7 @@ pub(super) fn menu(section: &str, label: &str) -> Result<(), String> {
     if !native::background() || app.isActive() {
         return Err("Use an inactive test process".into());
     }
-    let submenu = app
-        .mainMenu()
-        .and_then(|menu| menu.itemWithTitle(&NSString::from_str(section)))
-        .and_then(|item| item.submenu())
-        .ok_or_else(|| format!("Missing {section} menu"))?;
+    let submenu = native::menu_section(section)?;
     let index = submenu.indexOfItemWithTitle(&NSString::from_str(label));
     if index < 0 {
         return Err(format!("Missing {section} / {label}"));

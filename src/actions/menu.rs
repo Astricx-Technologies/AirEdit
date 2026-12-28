@@ -1,6 +1,8 @@
 //! The macOS application menu can intercept key equivalents before the
 //! focused widget. Deliver pane commands synchronously to that widget so
 //! any queued edit already has a page, revision and target when focus moves.
+pub(crate) mod layout;
+
 use super::{Action, CompareCommand::*, Message};
 use fltk::{app, enums::Event, prelude::*};
 

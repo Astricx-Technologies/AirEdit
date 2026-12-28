@@ -68,6 +68,7 @@ enum Mode {
     #[default]
     Closed,
     Files,
+    Recent,
     Search,
     Tabs,
     Commands,
@@ -158,6 +159,15 @@ impl Editor {
             return;
         }
         self.open_picker(Some(folder));
+    }
+
+    pub(super) fn open_recent(&mut self) {
+        if self.ui.find_open() {
+            self.dismiss_find();
+        }
+        self.palette.mode = Mode::Recent;
+        self.ui.show_palette("Open Recent");
+        self.refresh_palette(true);
     }
 
     pub(super) fn quick_open(&mut self) {
@@ -331,14 +341,21 @@ impl Editor {
                 .results
                 .push(Choice::Action(Action::OpenFolder));
         }
-        let empty = if self.index_loading {
+        let recent = self.palette.mode == Mode::Recent;
+        let empty = if recent {
+            if self.recent_files.is_empty() {
+                "No recent files"
+            } else {
+                "No matching recent files"
+            }
+        } else if self.index_loading {
             "Scanning the folder…"
         } else if self.index.limited {
             "No match in the indexed portion of this folder"
         } else {
             "No matches"
         };
-        self.palette.waiting = self.index_loading && rows.is_empty();
+        self.palette.waiting = !recent && self.index_loading && rows.is_empty();
         self.palette.position = self.palette.position.min(rows.len().saturating_sub(1));
         self.ui.set_rows(rows, self.palette.position, empty);
         if !self.palette.waiting {
@@ -425,6 +442,26 @@ impl Editor {
                     };
                     app::add_timeout3(delay, move |_| sender.send(Message::SearchStart(id)));
                 }
+                return;
+            }
+            Mode::Recent => {
+                // Only the bounded session list, even when a project is open.
+                // An empty index keeps the picker independent of folder scans.
+                self.palette.quick_text.clone_from(&query);
+                let recent: Vec<_> = self
+                    .recent_files
+                    .iter()
+                    .map(|path| Entry::new(path.clone(), None))
+                    .collect();
+                let entries = workspace::find(
+                    &Default::default(),
+                    &recent,
+                    &query,
+                    None,
+                    tabs::RECENT_LIMIT,
+                    || true,
+                );
+                self.set_file_results(entries, false);
                 return;
             }
             Mode::Files => {
@@ -1025,7 +1062,7 @@ impl Editor {
     pub(super) fn pick_palette(&mut self, index: usize) {
         if (matches!(self.palette.mode, Mode::Choices | Mode::Changes)
             && self.ui.palette_input.value() != self.palette.filtered_text)
-            || (self.palette.mode == Mode::Files
+            || (matches!(self.palette.mode, Mode::Files | Mode::Recent)
                 && self.ui.palette_input.value() != self.palette.quick_text)
             || (self.palette.mode == Mode::Search
                 && self.ui.palette_input.value() != self.palette.search.query)

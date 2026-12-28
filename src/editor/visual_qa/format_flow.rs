@@ -39,7 +39,7 @@ fn check_chord(editor: &Editor, key: char, modifiers: Shortcut, hint: &str) -> R
     {
         return Err(format!("Shortcut and first palette hint should be {hint}"));
     }
-    native::check_menu_key("Edit", "Format Document", hint)
+    native::check_menu_key("Edit/Format", "Format Document", hint)
 }
 
 impl Run {
@@ -72,7 +72,11 @@ impl Run {
                 } else if key == 'f' {
                     editor.select(0..1);
                 }
-                editor.sender.send(Message::Do(action));
+                if key == 'j' && native::background() {
+                    super::compare_focus::menu("Edit/Format", "Format JSON")?;
+                } else {
+                    editor.sender.send(Message::Do(action));
+                }
             } else {
                 let Output::Replace(formatted) = tools::transform(tool, input)? else {
                     return Err("No formatted output".into());

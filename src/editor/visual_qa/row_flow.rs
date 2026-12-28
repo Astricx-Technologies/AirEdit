@@ -90,6 +90,7 @@ pub(super) fn table(editor: &mut Editor, range: bool) -> Result<(), String> {
     let original = buffer.text();
     editor.focus_content();
     native::render(&editor.ui.window)?;
+    editor.ui.qa_page_status("5 rows · 5 columns")?;
     let check = |editor: &Editor, prefix: &str| qa_label(editor, &format!("CSV table, {prefix}"));
     check(editor, "row 3 of 5, column 4 of 5, 187")?;
     let go = |editor: &Editor, key, shift, primary| {
@@ -120,6 +121,7 @@ pub(super) fn table(editor: &mut Editor, range: bool) -> Result<(), String> {
     buffer.replace(0..buffer.len(), &wide);
     qa_label(editor, "Table, source changed")?;
     editor.refresh_grid(id);
+    editor.ui.qa_page_status("2048 rows · 12 columns")?;
     native::render(&editor.ui.window)?;
     go(editor, Key::End, false, true)?;
     native::render(&editor.ui.window)?;
@@ -144,6 +146,7 @@ pub(super) fn table(editor: &mut Editor, range: bool) -> Result<(), String> {
     if buffer.text() != original || pane.get_selection() != (0, 0, 0, 0) {
         return Err("Selection or source stale after table shrank".into());
     }
+    editor.ui.qa_page_status("5 rows · 5 columns")?;
     pane.set_selection(2, 3, 2, 3);
     editor.focus_content();
     native::render(&editor.ui.window)?;

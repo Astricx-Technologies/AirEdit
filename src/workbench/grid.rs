@@ -274,12 +274,19 @@ impl Grid {
         // current cell and scroll offsets instead of rebuilding the widget.
         let previous = self.table.cols();
         if cols != previous {
+            d::set_font(Font::Helvetica, 13);
+            let header = d::width(&format!("Column {cols}")).ceil() as i32 + 20;
+            self.table.set_col_resize_min(header);
             self.table.set_cols(cols);
             for col in previous..cols {
-                self.table.set_col_width(col, 166);
+                self.table.set_col_width(col, 166.max(header));
             }
         }
         if rows != self.table.rows() {
+            // Measure at index time, never for individual cells during scroll.
+            d::set_font(Font::Helvetica, 13);
+            let digits = d::width(&rows.to_string()).ceil() as i32;
+            self.table.set_row_header_width((digits + 20).max(58));
             self.table.set_rows(rows);
             self.table.set_row_height_all(27);
         }

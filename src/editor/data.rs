@@ -76,10 +76,15 @@ impl Editor {
         let Some(g) = self.grids.get_mut(&id) else {
             return;
         };
+        let before = g.summary();
         if let Some(d) = self.documents.iter().find(|d| d.id == g.source)
             && let Err(e) = g.refresh(id, &d.buffer, self.sender)
         {
             self.ui.notice(&e)
+        }
+        // Small tables finish synchronously and never send TableIndexed.
+        if g.summary() != before && self.document().id == id {
+            self.update_status();
         }
     }
     pub(super) fn finish_table_index(&mut self, id: u64, result: crate::workbench::grid::Indexed) {
@@ -159,6 +164,7 @@ impl Editor {
         match grid.finish_paste(prepared, &d.buffer) {
             Ok(message) => {
                 self.refresh_tabs();
+                self.update_status();
                 self.schedule_checkpoint();
                 self.ui.notice(&message);
             }

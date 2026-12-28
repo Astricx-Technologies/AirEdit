@@ -193,7 +193,7 @@ impl Run {
                         if delta.abs() > 2 {
                             return Err(format!("Double-click did not balance panes: {delta}"));
                         }
-                        native::check_menu_key("View", SHRINK, "⌘B")?;
+                        native::check_menu_key("View/Panes", SHRINK, "⌘B")?;
                         editor.action(Action::Commands);
                         filter(editor, SHRINK);
                         let profile = editor.ui.profile.get();

@@ -1198,6 +1198,7 @@ impl Editor {
             Action::SearchAll => self.search_all(),
             Action::NewNote | Action::Notes => self.choose_note(action == Action::NewNote),
             Action::Open => self.choose_open(None),
+            Action::OpenRecent => self.open_recent(),
             Action::OpenEncoded => self.choose_encoding(true),
             Action::OpenFolder => self.choose_folder(),
             Action::CloseFolder => self.close_folder(),
