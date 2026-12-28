@@ -97,6 +97,7 @@ pub struct Editor {
     palette: PaletteState,
     theme: Theme,
     custom_theme: Option<crate::theme::Custom>,
+    other_themes: Vec<crate::theme::Custom>,
     editor_font: Option<String>,
     editor_size: i32,
     recent_files: Vec<PathBuf>,
@@ -240,6 +241,12 @@ impl Editor {
             theme: session.view.theme,
             editor_size: session.view.code_size(),
             custom_theme: session.view.custom_theme,
+            other_themes: session
+                .view
+                .other_themes
+                .into_iter()
+                .take(crate::theme::MAX_CUSTOM - 1)
+                .collect(),
             editor_font: session.view.editor_font,
             groups: session.workspaces.into_iter().take(25).collect(),
             restoring: None,
@@ -493,6 +500,10 @@ impl Editor {
             Message::VisualTick => (),
             Message::SettingsFrame => self.settings_frame(),
             Message::DismissSettings => self.dismiss_settings(true),
+            Message::SearchSettings => {
+                self.dismiss_settings(false);
+                self.search_settings();
+            }
             Message::TabFrame => self.ui.tab_frame(),
             Message::TreeReady(result) => self.finish_tree(*result),
             Message::SpellingReady(generation, tab, path, language) => {
@@ -902,6 +913,17 @@ impl Editor {
             Message::FolderPreview(generation, result) => {
                 self.finish_folder_preview(generation, result)
             }
+            Message::PageWriteProgress(id, percent, seconds) => {
+                if self.writing_page == Some(id) && self.document().id == id {
+                    if percent == 100 {
+                        self.ui.notice("Finishing the new copy…");
+                    } else {
+                        self.ui.notice(&format!(
+                            "Copying file · {percent}% · about {seconds}s left"
+                        ));
+                    }
+                }
+            }
             Message::PageWritten(id, patch, outcome) => self.page_saved(id, patch, outcome),
             Message::LanguageReply(id, rev, result) => self.language_reply(id, rev, result),
             Message::Report(name, result) => self.report_tab(name, result),
@@ -1169,6 +1191,11 @@ impl Editor {
 
     fn action(&mut self, action: Action) {
         if self.folder_state.applying {
+            return;
+        }
+        if self.settings_overlay.is_some() && action == Action::Find {
+            self.dismiss_settings(false);
+            self.search_settings();
             return;
         }
         if matches!(
@@ -1721,6 +1748,8 @@ impl Editor {
             }
             Action::SelectTheme => self.choose_theme(),
             Action::ImportTheme => self.import_theme(),
+            Action::ExportTheme => self.export_theme(),
+            Action::RemoveTheme => self.remove_theme(),
             Action::SelectFont => self.choose_editor_font(),
             Action::FontIncrease => self.set_editor_size(self.editor_size + 1),
             Action::FontDecrease => self.set_editor_size(self.editor_size - 1),
@@ -2698,6 +2727,7 @@ impl Editor {
             follow_active_file: Some(follow),
             theme: self.theme,
             custom_theme: self.custom_theme.clone(),
+            other_themes: self.other_themes.clone(),
             editor_font: self.editor_font.clone(),
             editor_size: Some(self.editor_size),
             compact: self.preferences.compact.get(),

@@ -188,6 +188,16 @@ impl Editor {
         self.palette.search.file_permit.is_some()
     }
 
+    pub(in crate::editor) fn search_settings(&mut self) {
+        let prefix = "settings:";
+        self.palette.mode = Mode::Search;
+        self.ui.show_palette("Search settings");
+        self.ui.palette_input.set_value(prefix);
+        let _ = self.ui.palette_input.set_position(prefix.len() as i32);
+        let _ = self.ui.palette_input.set_mark(prefix.len() as i32);
+        self.refresh_palette(true);
+    }
+
     pub(in crate::editor) fn search_all(&mut self) {
         self.palette.mode = Mode::Search;
         self.ui.show_palette("Search Everywhere");

@@ -1,5 +1,6 @@
 use crate::files::{self, DiskStamp, Encoding, Format};
 mod containers;
+mod save;
 pub(crate) use containers::{Container, verify_viewer};
 mod find;
 pub use find::{Hits, scan};
@@ -23,7 +24,7 @@ pub struct Patch {
     pub revision: u64,
 }
 
-pub fn commit(patch: &Patch, text: &str) -> io::Result<DiskStamp> {
+pub fn commit(patch: &Patch, text: &str, progress: impl FnMut(u8, u64)) -> io::Result<DiskStamp> {
     use std::io::Write;
     let mut input = checked_file(&patch.path, &patch.stamp)?;
     if patch.start > patch.end || patch.end > patch.stamp.len() || text.contains('\0') {
@@ -46,15 +47,18 @@ pub fn commit(patch: &Patch, text: &str) -> io::Result<DiskStamp> {
             "Mixed line endings on this page. Save your edits separately.",
         ));
     };
+    let tail = patch.stamp.len() - patch.end;
+    let total = patch.start + replacement.len() as u64 + tail;
+    save::check_space(&patch.path, total)?;
+    let mut job = save::Progress::new(total, progress);
     input.rewind()?;
     files::write_stream(&patch.path, Some(&patch.stamp), false, |output| {
-        if io::copy(&mut Read::by_ref(&mut input).take(patch.start), output)? != patch.start {
-            return Err(changed());
-        }
+        job.copy(&mut input, output, patch.start)?;
         output.write_all(replacement.as_bytes())?;
+        job.advance(replacement.len() as u64);
         input.seek(SeekFrom::Start(patch.end))?;
-        let tail = patch.stamp.len() - patch.end;
-        if io::copy(&mut Read::by_ref(&mut input).take(tail + 1), output)? != tail {
+        job.copy(&mut input, output, tail)?;
+        if input.read(&mut [0])? != 0 {
             return Err(changed());
         }
         // Release the source handle before write_stream atomically replaces
@@ -456,7 +460,7 @@ mod tests {
             end: page.end,
             revision: 0,
         };
-        commit(&patch, &draft).unwrap();
+        commit(&patch, &draft, |_, _| {}).unwrap();
         assert_eq!(
             fs::read_to_string(path).unwrap(),
             format!("{prefix}new{suffix}")
@@ -507,12 +511,12 @@ mod tests {
             end: (prefix.len() + body.len()) as u64,
             revision: 0,
         };
-        commit(&patch, "another value\n").unwrap();
+        commit(&patch, "another value\n", |_, _| {}).unwrap();
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
             format!("{prefix}another value\r\n{tail}")
         );
-        assert!(commit(&patch, "lost").is_err());
+        assert!(commit(&patch, "lost", |_, _| {}).is_err());
     }
 
     #[test]

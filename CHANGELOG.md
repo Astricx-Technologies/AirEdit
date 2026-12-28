@@ -1,5 +1,11 @@
 # AirEdit release notes
 
+## Unreleased
+
+- Large File Mode shows the file size and explains how to search beyond the page. Applying a page edit checks free space for the replacement and reports progress with an estimated time remaining.
+- Search Settings with ⌘F or Ctrl+F. Browse color samples, keep up to 16 imported themes, export the current palette to a new file and remove imports you no longer use.
+- Try the Parchment and Iris palettes and the new [task guides](docs/README.md).
+
 ## 1.0.4
 
 ### What changed

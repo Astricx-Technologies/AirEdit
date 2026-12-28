@@ -70,7 +70,59 @@ pub struct Custom {
     pub colors: Colors,
 }
 
+// Keep the most recently selected theme in the original session slot so
+// an older version can still restore it. Names identify the other imports.
+pub const MAX_CUSTOM: usize = 16;
+
+pub fn remember(
+    current: &mut Option<Custom>,
+    others: &mut Vec<Custom>,
+    next: Custom,
+) -> Result<(), &'static str> {
+    if current.as_ref().is_some_and(|c| c.name == next.name) {
+        *current = Some(next);
+        return Ok(());
+    }
+    if let Some(i) = others.iter().position(|c| c.name == next.name) {
+        others.remove(i);
+    } else if others.len() + usize::from(current.is_some()) >= MAX_CUSTOM {
+        return Err("You can keep 16 imported themes. Remove one before adding another.");
+    }
+    if let Some(previous) = current.replace(next) {
+        others.insert(0, previous);
+    }
+    Ok(())
+}
+
 impl Custom {
+    pub fn snapshot(name: String, p: crate::appearance::Palette) -> Self {
+        let hex = |color: fltk::enums::Color| {
+            let (r, g, b) = color.to_rgb();
+            HexColor(u32::from_be_bytes([0, r, g, b]))
+        };
+        Self {
+            name,
+            base: match p.theme {
+                Theme::Slate => Base::Dark,
+                Theme::HighContrast => Base::HighContrast,
+                _ => Base::Light,
+            },
+            colors: Colors {
+                background: Some(hex(p.paper)),
+                chrome: Some(hex(p.chrome)),
+                text: Some(hex(p.ink)),
+                muted: Some(hex(p.muted)),
+                border: Some(hex(p.line)),
+                accent: Some(hex(p.accent)),
+                selection: Some(hex(p.selection)),
+                active_line: Some(hex(p.highlight)),
+                find: Some(hex(p.find)),
+                removed: Some(hex(p.removed)),
+                syntax: Some(p.syntax.map(hex)),
+            },
+        }
+    }
+
     pub fn load(path: &Path) -> Result<Self, String> {
         let mut bytes = Vec::new();
         File::open(path)
@@ -322,4 +374,77 @@ fn prefers_dark() -> bool {
             output.status.success()
                 && String::from_utf8_lossy(&output.stdout).contains("prefer-dark")
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn harbor() -> Custom {
+        serde_json::from_str(include_str!("../assets/themes/harbor.json")).unwrap()
+    }
+
+    #[test]
+    fn bundled_theme_files_import_and_fit_in_the_library() {
+        let mut current = None;
+        let mut others = vec![];
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/themes");
+        for name in ["Harbor", "Parchment", "Iris"] {
+            let path = folder.join(format!("{}.json", name.to_lowercase()));
+            let palette = Custom::load(&path).unwrap();
+            assert_eq!(palette.name, name);
+            remember(&mut current, &mut others, palette).unwrap();
+        }
+        assert_eq!(others.len(), 2);
+    }
+
+    #[test]
+    fn legacy_import_survives_switching_and_reopening() {
+        let mut saved: crate::session::WindowSettings =
+            serde_json::from_value(serde_json::json!({"theme":"Custom", "custom_theme":harbor()}))
+                .unwrap();
+        assert!(saved.other_themes.is_empty());
+        let mut second = harbor();
+        second.name = "Moon".into();
+        remember(&mut saved.custom_theme, &mut saved.other_themes, second).unwrap();
+        let encoded = serde_json::to_vec(&saved).unwrap();
+        let restored: crate::session::WindowSettings = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(restored.custom_theme.unwrap().name, "Moon");
+        assert_eq!(restored.other_themes[0].name, "Harbor");
+    }
+
+    #[test]
+    fn full_library_allows_replacement_without_evicting_other_names() {
+        let mut current = None;
+        let mut others = vec![];
+        for i in 0..MAX_CUSTOM {
+            let mut item = harbor();
+            item.name = i.to_string();
+            remember(&mut current, &mut others, item).unwrap();
+        }
+        assert!(remember(&mut current, &mut others, harbor()).is_err());
+        assert_eq!(current.as_ref().unwrap().name, "15");
+        let mut item = harbor();
+        item.name = "3".into();
+        item.colors.text = Some(HexColor(0xabcdef));
+        remember(&mut current, &mut others, item).unwrap();
+        assert_eq!(current.unwrap().colors.text.unwrap().0, 0xabcdef);
+        assert!(!others.iter().any(|c| c.name == "3"));
+        assert_eq!(others.len(), MAX_CUSTOM - 1);
+    }
+
+    #[test]
+    fn exported_palette_reimports_with_the_same_syntax_and_selection() {
+        let palette = crate::appearance::Palette::custom(&harbor());
+        let theme = Custom::snapshot("New".into(), palette);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("theme.json");
+        let data = serde_json::to_vec_pretty(&theme).unwrap();
+        crate::files::write_checked(&path, None, &data, false).unwrap();
+        assert!(crate::files::write_checked(&path, None, b"existing", false).is_err());
+        let reloaded = crate::appearance::Palette::custom(&Custom::load(&path).unwrap());
+        assert_eq!(reloaded.syntax, palette.syntax);
+        assert_eq!(reloaded.selection, palette.selection);
+        assert_eq!(reloaded.paper, palette.paper);
+    }
 }

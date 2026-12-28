@@ -389,6 +389,16 @@ pub(super) fn create(
         d::set_draw_color(p.line);
         d::draw_line(x, y + h - 1, x + w - 1, y + h - 1);
     });
+    let mut search = button(
+        "Search settings",
+        Some(Control::Search),
+        ButtonLook::Quiet,
+        colors,
+    );
+    search.set_tooltip(
+        &Action::Find.tooltip("Find a setting and jump to its control", profile.get()),
+    );
+    search.set_callback(move |_| sender.send(Message::SearchSettings));
     let mut dismiss = button("", Some(Control::Close), ButtonLook::Quiet, colors);
     ui::name_icon_button(&mut dismiss, "Close settings", "Close settings (Esc)");
     dismiss.set_callback(move |_| sender.send(Message::DismissSettings));
@@ -1113,6 +1123,7 @@ pub(super) fn create(
             accents.clone(),
             vec![compact.clone(), comfortable.clone()],
         ],
+        search: search.clone(),
         close: dismiss.clone(),
         sections: navigation.clone(),
         selected: selection.clone(),
@@ -1196,6 +1207,7 @@ pub(super) fn create(
             paper.resize(x, y, w, h);
             appearance::redraw_region(&paper, 6);
             bar.resize(x + 1, y, w - 2, 44);
+            search.resize(x + w - 191, y + 7, 145, 30);
             dismiss.resize(x + w - 39, y + 8, 28, 28);
             let y = y + 12;
             let h = h - 19;
@@ -1350,6 +1362,7 @@ fn section_height(section: usize) -> i32 {
 
 struct SettingsFocus {
     segmented: [Vec<Button>; 3],
+    search: Button,
     close: Button,
     sections: Vec<Button>,
     selected: Rc<Cell<usize>>,
@@ -1390,7 +1403,7 @@ impl SettingsFocus {
         if matches!(key, Key::Enter | Key::KPEnter) {
             if let Some(item) = controls
                 .iter()
-                .chain(std::iter::once(&self.close))
+                .chain([&self.search, &self.close])
                 .find(|item| item.has_focus())
             {
                 item.clone().do_callback();
@@ -1402,14 +1415,16 @@ impl SettingsFocus {
             return false;
         }
         appearance::record_input(event);
-        let count = controls.len() + 2;
-        let current = if self.close.has_focus() {
+        let count = controls.len() + 3;
+        let current = if self.search.has_focus() {
             0
+        } else if self.close.has_focus() {
+            1
         } else {
             controls
                 .iter()
                 .position(|b| b.has_focus())
-                .map_or(1, |index| index + 2)
+                .map_or(2, |index| index + 3)
         };
         let next = if app::is_event_shift() {
             (current + count - 1) % count
@@ -1417,11 +1432,12 @@ impl SettingsFocus {
             (current + 1) % count
         };
         let target = match next {
-            0 => self.close.clone(),
-            1 => self.sections[section].clone(),
-            _ => controls[next - 2].clone(),
+            0 => self.search.clone(),
+            1 => self.close.clone(),
+            2 => self.sections[section].clone(),
+            _ => controls[next - 3].clone(),
         };
-        self.focus(target, next >= 2);
+        self.focus(target, next >= 3);
         true
     }
 

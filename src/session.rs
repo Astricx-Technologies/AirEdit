@@ -160,6 +160,8 @@ fn workspace_layout_round_trips_without_changing_old_workspaces() {
 pub struct WindowSettings {
     pub theme: Theme,
     pub custom_theme: Option<crate::theme::Custom>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub other_themes: Vec<crate::theme::Custom>,
     pub editor_font: Option<String>,
     pub editor_size: Option<i32>,
     pub compact: bool,

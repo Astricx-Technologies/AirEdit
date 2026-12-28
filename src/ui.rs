@@ -1346,17 +1346,27 @@ impl Ui {
                     d::set_draw_color(preview.paper);
                     appearance::fill_rounded(start + 1, y + 5, 130, 22, 4);
                     d::set_font(EDITOR_FONT, 13);
-                    d::push_clip(start + 6, y, 120, h);
-                    let mut left = start + 10;
+                    d::push_clip(start + 6, y, 122, h);
+                    for (i, color) in [preview.accent, preview.selection, preview.find]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        d::set_draw_color(color);
+                        appearance::fill_rounded(start + 91 + i as i32 * 12, y + 11, 9, 9, 3);
+                    }
+                    // Leave a gap before the swatches even with a wide editor font.
+                    d::push_clip(start + 6, y, 82, h);
+                    let mut left = start + 8;
                     for (part, ink) in [
                         ("let ", preview.syntax[1]),
-                        ("id = ", preview.ink),
-                        ("42;", preview.syntax[4]),
+                        ("n=", preview.ink),
+                        ("42;", preview.syntax[5]),
                     ] {
                         d::set_draw_color(ink);
                         d::draw_text(part, left, y + (h + d::height()) / 2 - d::descent());
                         left += d::width(part).round() as i32;
                     }
+                    d::pop_clip();
                     d::pop_clip();
                     w / 2 - 8
                 } else if let Some(Sample::Font(face)) = data.sample {
@@ -1590,6 +1600,10 @@ impl Ui {
             if modal.get() {
                 if matches!(event, Event::KeyDown | Event::Shortcut) {
                     let command = actions::shortcut(shortcut_profile.get(), false);
+                    if command == Some(Action::Find) {
+                        sender.send(Message::SearchSettings);
+                        return true;
+                    }
                     if app::event_key() == Key::Escape
                         || matches!(command, Some(Action::Settings | Action::Close))
                     {
@@ -2193,7 +2207,7 @@ impl Ui {
             (
                 6,
                 Action::EditLargePage,
-                "Edit this page in a new tab and review before applying",
+                "Edit this page in a separate tab. Applying it needs space for a full copy on disk.",
             ),
         ] {
             let hint = action.tooltip(label, profile);
@@ -3296,6 +3310,11 @@ impl Ui {
         if let Some(page) = large {
             self.page_only = page.page_only;
             self.large_label.set_label(&page.label);
+            self.large_label.set_tooltip(if page.page_only {
+                "Read-only UTF-8 page. Find searches the whole file. Edit Page opens a draft."
+            } else {
+                "Read-only UTF-8 page. Find searches the whole file. Edit Entire File enables editing and comparison."
+            });
             self.status.set_tooltip(&page.bytes);
             self.eol.set_tooltip("Line endings on the current page");
             self.encoding.deactivate();
@@ -4559,7 +4578,7 @@ pub(crate) fn action_icon(action: Action) -> Control {
         ToggleMinimap => Control::Minimap,
         ToggleInspector => Control::Sliders,
         LineSpacing(_) => Control::LineHeight,
-        SelectTheme | Accent(_) | ImportTheme => Control::Palette,
+        SelectTheme | Accent(_) | ImportTheme | ExportTheme | RemoveTheme => Control::Palette,
         Theme(_) => Control::Appearance,
         SelectLanguage => Control::Languages,
         SelectEncoding | Encoding(_) | OpenEncoded => Control::Binary,
