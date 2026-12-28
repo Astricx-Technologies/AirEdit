@@ -199,6 +199,33 @@ impl Editor {
         self.refresh_palette(true);
     }
 
+    pub(super) fn close_folder(&mut self) {
+        if self.folder_state.applying {
+            self.ui
+                .notice("Wait for the current folder edit to finish.");
+            return;
+        }
+        let Some(root) = self.root.take() else {
+            self.ui.notice("No folder is open.");
+            return;
+        };
+        // Invalidate in-flight scans before releasing their backing data.
+        // Documents have their own lifetime, including unsaved source tabs.
+        self.index_generation.fetch_add(1, Ordering::Relaxed);
+        self.index_loading = false;
+        let previous = std::mem::take(&mut self.index);
+        if !previous.files.is_empty() {
+            std::thread::spawn(move || drop(previous));
+        }
+        self.close_palette();
+        self.detach_folder_search(&root);
+        self.ui.clear_project();
+        self.show_document_status();
+        self.focus_content();
+        self.schedule_checkpoint();
+        self.ui.notice("Folder closed. Open tabs are unchanged.");
+    }
+
     pub(super) fn start_index(&mut self) {
         let Some(root) = self.root.clone() else {
             return;

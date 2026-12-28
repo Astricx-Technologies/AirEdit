@@ -14,11 +14,41 @@ pub const DOWNLOAD: &str = "https://astricx.com/airedit/#downloads";
 const MAX: usize = 16 * 1024;
 const DAY: i64 = 86_400;
 
-#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(from = "SavedPreferences")]
 pub struct Preferences {
+    #[serde(rename = "daily")]
     pub automatic: bool,
     pub last_attempt: Option<i64>,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            automatic: true,
+            last_attempt: None,
+        }
+    }
+}
+
+// 1.0.0 wrote automatic=false even when the user never touched the switch.
+// An attempt was recorded only while enabled. Preserve an identifiable opt-out
+// and use a distinct field so even turning checks off before the first request sticks.
+#[derive(Deserialize)]
+struct SavedPreferences {
+    daily: Option<bool>,
+    automatic: Option<bool>,
+    last_attempt: Option<i64>,
+}
+
+impl From<SavedPreferences> for Preferences {
+    fn from(saved: SavedPreferences) -> Self {
+        let opted_out = saved.automatic == Some(false) && saved.last_attempt.is_some();
+        Self {
+            automatic: saved.daily.unwrap_or(!opted_out),
+            last_attempt: saved.last_attempt,
+        }
+    }
 }
 
 impl Preferences {
@@ -381,10 +411,26 @@ mod tests {
     }
 
     #[test]
-    fn scheduled_checks_are_opt_in_throttled_and_metadata_only() {
+    fn migrates_the_old_default_once_and_remembers_early_opt_out() {
+        let read = |json: &str| serde_json::from_str::<Preferences>(json).unwrap();
+        assert!(read("{}").automatic);
+        assert!(read(r#"{"automatic":false,"last_attempt":null}"#).automatic);
+        assert!(!read(r#"{"automatic":false,"last_attempt":20}"#).automatic);
+        assert_eq!(
+            read(r#"{"automatic":true,"last_attempt":20}"#).delay(22),
+            Some(DAY - 2)
+        );
+        let disabled = Preferences {
+            automatic: false,
+            last_attempt: None,
+        };
+        let saved = serde_json::to_string(&disabled).unwrap();
+        assert_eq!(read(&saved).delay(999), None);
+    }
+
+    #[test]
+    fn scheduled_checks_default_on_throttled_and_metadata_only() {
         let mut p = Preferences::default();
-        assert_eq!(p.delay(400), None);
-        p.automatic = true;
         assert_eq!(p.delay(400), Some(0));
         p.last_attempt = Some(400);
         let restored: Preferences =

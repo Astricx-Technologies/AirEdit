@@ -221,3 +221,272 @@ impl Run {
         Ok(false)
     }
 }
+
+impl Run {
+    pub(super) fn check_settings_sections(&mut self, editor: &mut Editor) -> Result<bool, String> {
+        if editor.settings_slide.fraction < 1. {
+            return Ok(false);
+        }
+        let sequence = [
+            ("Keyboard Shortcuts", "Change shortcut profile…"),
+            ("Files & Encoding", "Open with Encoding…"),
+            ("Languages", "Select language for the open document…"),
+            ("Git", "Git History"),
+            ("Advanced", "Check for Updates…"),
+            ("Editor", "Word wrap"),
+            ("Appearance", "Editor font"),
+            ("Keyboard Shortcuts", "Change shortcut profile…"),
+        ];
+        let n = self.review_step as usize;
+        native::render(&editor.ui.window)?;
+        if n != 0 {
+            let (section, first) = sequence[n - 1];
+            let page = &editor.settings_overlay.as_ref().ok_or("No Settings")?.group;
+            let b = control(page, first).ok_or_else(|| format!("Missing {first}"))?;
+            let (x, y, w, h) = editor.preferences.region.get();
+            let gap = b.y() - y;
+            if !crate::ui::visible_in_window(&b, &editor.ui.window)
+                || b.x() < x
+                || b.x() + b.w() > x + w
+                || b.y() + b.h() > y + h
+                || b.h() < 20
+                || gap < 0
+                || (section != "Appearance" && gap > 54)
+            {
+                return Err(format!(
+                    "Clipped {section}: {first} at {},{} {}x{} viewport {x},{y} {w}x{h}",
+                    b.x(),
+                    b.y(),
+                    b.w(),
+                    b.h()
+                ));
+            }
+            if section == "Keyboard Shortcuts" {
+                let last =
+                    control(page, "Open command palette").ok_or("Missing last shortcut command")?;
+                let list =
+                    control(page, "Shortcut reference").ok_or("Missing shortcut reference")?;
+                if !(8..=14).contains(&(list.y() - last.y() - last.h())) {
+                    return Err("Shortcut gap".into());
+                }
+                if n == 1 {
+                    let before = list.y();
+                    native::wheel_over(&editor.ui.window, x + w / 2, y + h / 2, 0, 6);
+                    if list.y() >= before {
+                        return Err("Shortcut list did not scroll".into());
+                    }
+                    native::render(&editor.ui.window)?;
+                }
+            }
+            eprintln!("PASS {section}, {first} at {gap} pt");
+        }
+        if n == sequence.len() {
+            return Ok(true);
+        }
+        click_setting(editor, sequence[n].0)?;
+        self.review_step += 1;
+        Ok(false)
+    }
+}
+
+impl Run {
+    pub(super) fn check_footer_controls(&mut self, editor: &mut Editor) -> Result<bool, String> {
+        if editor.ui.check_strip()? {
+            return Ok(false);
+        }
+        native::render(&editor.ui.window)?;
+        let x = editor.ui.editor.x() + 80;
+        let y = editor.ui.editor.y() + 80;
+        match self.review_step {
+            0 => {
+                editor.ui.qa_footer_checks()?;
+                eprintln!("PASS long and short branch, repeated Auto and tab hover");
+                let at = editor.ui.qa_wrap(false)?;
+                native::click(&editor.ui.window, at)?;
+            }
+            1 => {
+                if !editor.word_wrap {
+                    return Err("First wrap click did not enable wrapping".into());
+                }
+                let at = editor.ui.qa_wrap(true)?;
+                native::click(&editor.ui.window, at)?;
+            }
+            2 => {
+                if editor.word_wrap {
+                    return Err("Second wrap click did not disable wrapping".into());
+                }
+                editor.ui.qa_wrap(false)?;
+                eprintln!("PASS wrap clicks and status");
+                if !native::zoom_over(&editor.ui.window, x, y, -3) {
+                    return Err("Zoom in ignored".into());
+                }
+            }
+            3 => {
+                if editor.editor_size != 16 {
+                    return Err(format!(
+                        "Expected 16 after zoom in, got {}",
+                        editor.editor_size
+                    ));
+                }
+                if !native::zoom_over(&editor.ui.window, x, y, 3) {
+                    return Err("Zoom out ignored".into());
+                }
+            }
+            _ => {
+                if editor.editor_size != 15 {
+                    return Err(format!(
+                        "Expected 15 after zoom out, got {}",
+                        editor.editor_size
+                    ));
+                }
+                eprintln!("PASS Command-wheel in and out");
+                return Ok(true);
+            }
+        }
+        self.review_step += 1;
+        Ok(false)
+    }
+}
+
+impl Run {
+    pub(super) fn prepare_csv(&mut self, editor: &mut Editor) -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        std::fs::write(
+            root.join("Orders.CSV"),
+            "10015,125.00,In transit,Washington,United States,USD\n".repeat(150_000),
+        )?;
+        std::fs::write(root.join("Prices.tsv"), "Item\tPrice\nChair\t199\n")?;
+        editor.root = Some(root.clone());
+        editor.ui.set_project_open(true);
+        editor.start_index();
+        if self.state == "csv-large" {
+            editor.open(root.join("Orders.CSV"));
+        }
+        self.scratch = Some(dir);
+        Ok(())
+    }
+
+    pub(super) fn check_csv(&mut self, editor: &mut Editor) -> Result<bool, String> {
+        if editor.index_loading
+            || !editor.pending.is_empty()
+            || self.issued_at.elapsed() < Duration::from_millis(230)
+        {
+            return Ok(false);
+        }
+        let large = self.state == "csv-large";
+        let path = self
+            .scratch
+            .as_ref()
+            .unwrap()
+            .path()
+            .canonicalize()
+            .map_err(|e| e.to_string())?
+            .join(if large { "Orders.CSV" } else { "Prices.tsv" });
+        let (row, original) = if large {
+            (149_999, "125.00")
+        } else {
+            (1, "199")
+        };
+        match self.review_step {
+            0 if large => {
+                if editor.document().buffer.len() < 7 * 1024 * 1024
+                    || editor.document().path.as_ref() != Some(&path)
+                {
+                    return Err("Large CSV did not load".into());
+                }
+                let point = editor.ui.qa_table_button()?;
+                capture_client(
+                    &mut editor.ui.window,
+                    &self.capture.with_file_name("csv-navigation.png"),
+                )?;
+                native::click(&editor.ui.window, point)?;
+            }
+            0 => {
+                native::select_menu_item("Edit in Table");
+                native::control_click(&editor.ui.window, editor.ui.qa_project_row(&path)?)?;
+            }
+            1..=3 => {
+                let id = editor.document().id;
+                let grid = editor.grids.get(&id).ok_or("Expected a table tab")?;
+                if grid.revision.is_none() {
+                    return Ok(false);
+                }
+                let dims = if large {
+                    (150_000, 6, "CSV")
+                } else {
+                    (2, 2, "TSV")
+                };
+                if grid.summary() != dims {
+                    return Err(format!("Unexpected table size {:?}", grid.summary()));
+                }
+                grid.qa_table().set_selection(row, 1, row, 1);
+                let expected = if self.review_step == 3 {
+                    "101.990"
+                } else {
+                    original
+                };
+                if grid.selected_text()? != expected {
+                    return Err(format!("Wrong value after step {}", self.review_step));
+                }
+                if self.review_step == 1 {
+                    editor.edit_cell(id, row, 1, Some("101.990".into()));
+                    if editor.grids[&id].selected_text()? != "101.990" {
+                        return Err("Edit did not take".into());
+                    }
+                    editor.action(Action::Undo);
+                } else if self.review_step == 2 {
+                    editor.action(Action::Redo);
+                } else {
+                    editor.action(Action::Table);
+                }
+            }
+            4 => {
+                if editor.document().path.as_ref() != Some(&path)
+                    || !editor.document().buffer.text().contains("101.990")
+                {
+                    return Err("Source edit was lost".into());
+                }
+                native::select_menu_item("Edit in Table");
+                editor.tab_menu(editor.active);
+            }
+            5 => {
+                if editor.grids.len() != 1 || !editor.grids.contains_key(&editor.document().id) {
+                    return Err("Tab menu did not reuse the table".into());
+                }
+                native::select_menu_item("Close Folder");
+                if large {
+                    native::click(&editor.ui.window, editor.ui.qa_files_menu())?;
+                } else {
+                    let root = path.parent().unwrap();
+                    native::control_click(&editor.ui.window, editor.ui.qa_project_row(root)?)?;
+                }
+            }
+            _ => {
+                let grid = editor
+                    .grids
+                    .get(&editor.document().id)
+                    .ok_or("Closing folder lost the table")?;
+                if editor.root.is_some()
+                    || editor.ui.project_open()
+                    || !editor.index.files.is_empty()
+                    || !path.exists()
+                    || grid.selected_text()? != "101.990"
+                    || std::fs::read_to_string(&path)
+                        .map_err(|e| e.to_string())?
+                        .contains("101.990")
+                {
+                    return Err("Close Folder failed or changed the document".into());
+                }
+                eprintln!(
+                    "PASS {dims:?} edit, undo/redo, tab menu, close folder and preserve unsaved edits",
+                    dims = grid.summary()
+                );
+                return Ok(true);
+            }
+        }
+        self.review_step += 1;
+        self.issued_at = Instant::now();
+        Ok(false)
+    }
+}

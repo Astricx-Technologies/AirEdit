@@ -1,37 +1,99 @@
 //! Virtual cells backed by byte ranges in one source snapshot. A cell edit
 //! goes through the document buffer and shares its undo and save semantics.
 use super::*;
-use delimited::{ParsedRow, rows, value};
+use delimited::{rows, value};
 use fltk::enums::{Event, Key};
 use std::sync::{Arc, Weak};
+mod index;
+pub(crate) use index::Indexed;
 mod navigation;
 mod paste;
 pub(crate) use paste::Prepared;
 
-const LIMIT: usize = 2 << 20;
+// Keep the same document budget as the editor. Each cell occupies one
+// 32-bit starting offset. A row stores its first field number, not a Vec.
+const LIMIT: usize = crate::files::MAX_EDIT_BYTES as usize;
+const MAX_ROWS: usize = 1_000_000;
+const MAX_CELLS: usize = 8_000_000;
+const MAX_COLUMNS: usize = 1_024;
+const _: () = assert!(LIMIT < u32::MAX as usize && MAX_ROWS * MAX_COLUMNS < i32::MAX as usize);
+
+pub(crate) fn is_delimited(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("csv") || e.eq_ignore_ascii_case("tsv"))
+}
+
 struct Sheet {
     text: String,
-    rows: Vec<ParsedRow>,
+    rows: Vec<u32>,
+    starts: Vec<u32>,
+    columns: usize,
     separator: u8,
 }
 impl Sheet {
     fn parse(text: String, separator: u8) -> Result<Self, String> {
         if text.len() > LIMIT {
-            return Err("Table view supports up to 2 MiB.".into());
+            return Err("This table exceeds the editor’s 128 MiB document limit.".into());
         }
-        let rows = rows(&text, separator, 100_000)?;
-        if rows.is_empty() || rows.iter().any(|r| r.3.len() > 1024) {
-            return Err("Use a nonempty table with up to 1,024 columns.".into());
+        let mut rows = Vec::new();
+        let mut starts = Vec::new();
+        let mut columns = 0;
+        delimited::visit_rows(
+            &text,
+            separator,
+            MAX_CELLS,
+            MAX_COLUMNS,
+            |_, _, _, cells| {
+                if rows.len() == MAX_ROWS {
+                    return Err("This table exceeds 1,000,000 rows. Use the source tab.".into());
+                }
+                columns = columns.max(cells.len());
+                rows.push(starts.len() as u32);
+                starts.extend(cells.iter().map(|field| field.start as u32));
+                Ok(())
+            },
+        )
+        .map_err(|e| {
+            if e == "Too many cells for this operation." {
+                "This table exceeds 8,000,000 cells. Use the source tab.".to_owned()
+            } else {
+                e
+            }
+        })?;
+        if rows.is_empty() {
+            return Err("Enter a CSV or TSV row before opening the table.".into());
         }
         Ok(Self {
             text,
             rows,
+            starts,
+            columns,
             separator,
         })
     }
-    fn range(&self, row: i32, col: i32) -> Option<std::ops::Range<usize>> {
-        self.rows.get(row as usize)?.3.get(col as usize).cloned()
+
+    fn index(&self, row: i32, col: i32) -> Option<usize> {
+        let r = usize::try_from(row).ok()?;
+        let i = *self.rows.get(r)? as usize + usize::try_from(col).ok()?;
+        let end = self
+            .rows
+            .get(r + 1)
+            .map_or(self.starts.len(), |n| *n as usize);
+        (i < end).then_some(i)
     }
+
+    fn range(&self, row: i32, col: i32) -> Option<std::ops::Range<usize>> {
+        let i = self.index(row, col)?;
+        // Delimiters and normalized record terminators are one byte. Embedded
+        // quoted newlines are part of the field and never enter this index.
+        let end = self.starts.get(i + 1).map_or_else(
+            || self.text.len() - usize::from(self.text.ends_with('\n')),
+            |next| *next as usize - 1,
+        );
+        Some(self.starts[i] as usize..end)
+    }
+
     fn selection(
         &self,
         (top, left, bottom, right): (i32, i32, i32, i32),
@@ -41,7 +103,7 @@ impl Sheet {
             || bottom < top
             || right < left
             || bottom as usize >= self.rows.len()
-            || right >= 1024
+            || right >= MAX_COLUMNS as i32
         {
             return Err("Select cells to copy.");
         }
@@ -115,6 +177,9 @@ pub struct Grid {
     pub revision: Option<u64>,
     sheet: Rc<RefCell<Arc<Sheet>>>,
     pending: Weak<()>,
+    indexing: Option<Arc<()>>,
+    hint: Frame,
+    help: String,
     table: Table,
     cursor: navigation::Cursor,
 }
@@ -202,27 +267,8 @@ impl Grid {
             },
         )
     }
-    pub fn refresh(&mut self, buffer: &crate::buffer::Buffer) -> Result<(), String> {
-        // A reloaded document can own a fresh buffer with the same revision.
-        if self.revision == Some(buffer.revision())
-            && buffer.len() as usize <= LIMIT
-            && buffer.matches_text(&self.sheet.borrow().text)
-        {
-            return Ok(());
-        }
-        self.revision = None;
-        let sep = self.sheet.borrow().separator;
-        let parsed = if buffer.len() as usize > LIMIT {
-            Err("Table view supports up to 2 MiB.".into())
-        } else {
-            Sheet::parse(buffer.text(), sep)
-        };
-        let sheet = parsed.inspect_err(|_| self.table.set_rows(0))?;
-        self.install(sheet, buffer.revision());
-        Ok(())
-    }
     fn install(&mut self, sheet: Sheet, revision: u64) {
-        let cols = sheet.rows.iter().map(|r| r.3.len()).max().unwrap_or(1) as i32;
+        let cols = sheet.columns as i32;
         let rows = sheet.rows.len() as i32;
         // A field edit has identical table dimensions. Retain column widths,
         // current cell and scroll offsets instead of rebuilding the widget.
@@ -248,7 +294,7 @@ impl Grid {
         self.table.redraw();
     }
     pub fn edit(
-        &self,
+        &mut self,
         r: i32,
         c: i32,
         buffer: &crate::buffer::Buffer,
@@ -288,7 +334,25 @@ impl Grid {
         let replacement =
             std::ffi::CString::new(replacement).map_err(|_| "Unsupported null byte.")?;
         let start = span.start;
-        buffer.apply_review(&[(span, replacement)], start);
+        let index = sheet.index(r, c).ok_or("Select a populated cell.")?;
+        drop(sheet);
+        let changes = [(span, replacement)];
+        buffer.apply_review(&changes, start);
+        // Quoting a single field preserves the record structure. Move offsets
+        // in the existing snapshot when no paste worker is still reading it.
+        if let Some(sheet) = Arc::get_mut(&mut self.sheet.borrow_mut()) {
+            let (range, bytes) = &changes[0];
+            let inserted = bytes.to_str().expect("encoded UTF-8 cell");
+            let delta = inserted.len() as i32 - range.len() as i32;
+            sheet.text.replace_range(range.clone(), inserted);
+            if delta != 0 {
+                for offset in &mut sheet.starts[index + 1..] {
+                    *offset = (*offset as i32 + delta) as u32;
+                }
+            }
+            self.revision = Some(buffer.revision());
+            self.table.redraw();
+        }
         Ok(true)
     }
 }
@@ -355,9 +419,14 @@ pub fn create(
         source,
         revision: None,
         pending: Weak::new(),
+        indexing: None,
+        help: hint.label(),
+        hint: hint.clone(),
         sheet: Rc::new(RefCell::new(Arc::new(Sheet {
             text: String::new(),
             rows: vec![],
+            starts: vec![],
+            columns: 0,
             separator: sep,
         }))),
         table: cells.clone(),
@@ -551,6 +620,42 @@ pub fn create(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compact_offsets_match_quoted_unicode_ragged_and_empty_fields() {
+        for (input, sep) in [
+            (
+                "\u{feff}name,city,\n\"a,b\",\"東京\n港\",42\n\n\"a\"\"b\",",
+                b',',
+            ),
+            ("a\tb\n\t\n\"abc\"\t\"a\tb\"\n", b'\t'),
+        ] {
+            let sheet = Sheet::parse(input.to_owned(), sep).unwrap();
+            let expected = rows(input, sep, 100).unwrap();
+            assert_eq!(sheet.rows.len(), expected.len());
+            for (i, (_, _, _, fields)) in expected.into_iter().enumerate() {
+                assert_eq!(sheet.range(i as i32, fields.len() as i32), None);
+                for (j, span) in fields.into_iter().enumerate() {
+                    assert_eq!(sheet.range(i as i32, j as i32), Some(span));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn large_csv_supports_the_last_row_without_altering_neighbors() {
+        let input = "10015,125.00,In transit,Washington,United States,USD\n".repeat(150_000);
+        assert!(input.len() > 7 * 1024 * 1024);
+        let sheet = Sheet::parse(input, b',').unwrap();
+        assert_eq!(sheet.starts.len(), 900_000);
+        assert_eq!(sheet.selection((149_999, 1, 149_999, 1)).unwrap(), "125.00");
+        assert_eq!(sheet.range(150_000, 0), None);
+        assert!(sheet.selection((0, 0, 149_999, 5)).is_err());
+        for name in ["REPORT.CSV", "sheet.TsV"] {
+            assert!(is_delimited(std::path::Path::new(name)));
+        }
+        assert!(!is_delimited(std::path::Path::new("csv.txt")));
+    }
+
     #[test]
     fn rectangular_copy_preserves_tabs_quotes_line_breaks_and_empty_cells() {
         let sheet = Sheet::parse(

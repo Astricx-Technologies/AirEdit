@@ -569,6 +569,7 @@ fn update_edit_menu(
         ("File/Save Named Workspace…", Action::SaveWorkspace),
         ("File/Open Named Workspace…", Action::OpenWorkspace),
         ("File/Open Folder…", Action::OpenFolder),
+        ("File/Close Folder", Action::CloseFolder),
         ("File/Open with Encoding…", Action::OpenEncoded),
         ("File/Open Hex Viewer…", Action::Hex),
         ("File/Save", Action::Save),
@@ -596,7 +597,7 @@ fn update_edit_menu(
         ("Edit/Use Project Indentation", Action::ProjectIndent),
         ("Edit/Apply EditorConfig in New Draft", Action::ProjectStyle),
         ("View/Choose Layout…", Action::Layout),
-        ("View/Edit as Table", Action::Table),
+        ("View/Edit in Table", Action::Table),
         ("View/Browse JSON Tree…", Action::JsonTree),
         ("View/Compare Two New Inputs", Action::NewComparison),
         (

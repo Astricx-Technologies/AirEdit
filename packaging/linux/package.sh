@@ -18,6 +18,7 @@ for size in 48 64 128 256; do
 done
 cp "$here/../../LICENSE" "$here/../../assets/licenses/"*.txt "$root/usr/share/doc/airedit/"
 
+install -m 644 "$here/../guides/AirEdit-Linux-Guide.pdf" "$root/usr/share/doc/airedit/"
 case "$output" in
     *.deb)
         mkdir "$root/DEBIAN"
@@ -32,6 +33,9 @@ Depends: libc6 (>= 2.34), libgcc-s1, libstdc++6, libx11-6, libxext6, libxft2, li
 Description: Lightweight native text and source code editor
  AirEdit provides local editing, syntax highlighting, folder replacement,
  multiple cursors, and paged editing and search in large text files.
+ .
+ After installation, launch AirEdit from Applications. The illustrated
+ installation guide is in /usr/share/doc/airedit/AirEdit-Linux-Guide.pdf.
 CONTROL
         dpkg-deb --root-owner-group --build "$root" "$output"
         ;;

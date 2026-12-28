@@ -712,7 +712,10 @@ pub(super) fn create(
     );
     appearance.end();
 
-    let mut options = Group::new(0, 0, 0, 0, None);
+    // Give each section its own scroll child. Resizing a shared parent on
+    // navigation makes FLTK scale the rows (including hidden sections)
+    // against stale bounds. The shortcut list must move with its controls.
+
     let mut other: Vec<_> = OPTIONS
         .into_iter()
         .enumerate()
@@ -894,8 +897,6 @@ pub(super) fn create(
         );
     });
     section_title.hide();
-    options.end();
-    options.hide();
     state.refresh_shortcuts(profile.get(), library);
     let mut shortcuts = shortcut_reference(colors, state.key_rows.clone());
     shortcuts.hide();
@@ -936,7 +937,6 @@ pub(super) fn create(
                 (appearance.clone(), group.clone(), selection.clone());
             let mut columns: Vec<_> = other.iter().map(|(group, _)| group.clone()).collect();
             let mut heading = section_title.clone();
-            let mut options = options.clone();
             let mut reference = shortcuts.clone();
             let mut scroll = viewport.clone();
             button.set_callback(move |_| {
@@ -949,11 +949,7 @@ pub(super) fn create(
                 }
                 if index == 0 {
                     heading.hide();
-                    options.hide();
                 } else {
-                    let height = section_height(index - 1);
-                    options.set_size(options.w(), height);
-                    options.show();
                     heading.show();
                 }
                 if changed && !crate::motion::reduced() {
@@ -1001,6 +997,7 @@ pub(super) fn create(
                         column.hide();
                     }
                 }
+                scroll.redraw();
                 group.redraw();
             });
             button
@@ -1147,8 +1144,6 @@ pub(super) fn create(
             let y = y - viewport.yposition();
             let w = width + (w - width - 10).max(490);
             appearance.resize(left, y + 32, w - width, 524);
-            let section = selection.get().saturating_sub(1);
-            options.resize(left, y + 32, w - width, section_height(section));
             let control_x = left + 174;
             let right = left + w - width - 20;
             let available = right - control_x;
@@ -1200,7 +1195,7 @@ pub(super) fn create(
                 toggle.resize(right - 40, start_y + offset, 42, 27);
             }
             more.resize(control_x, start_y + offsets[9], 155, 28);
-            section_title.resize(left + 29, start_y + 9, w - width - 60, 32);
+            section_title.resize(left + 29, start_y + 1, w - width - 60, 32);
 
             let update_hints = state.update_hints.take();
             if update_hints {
@@ -1229,7 +1224,7 @@ pub(super) fn create(
                     let height = option_height(section);
                     button.resize(
                         left + 16,
-                        start_y + 56 + index as i32 * height,
+                        y + 32 + SECTION_HEADING + index as i32 * height,
                         w - width - 35,
                         height,
                     );
@@ -1266,14 +1261,19 @@ pub(super) fn create(
     }
 }
 
+const SECTION_HEADING: i32 = 52;
 fn option_height(section: usize) -> i32 {
-    if section == 0 { 62 } else { 46 }
+    match section {
+        0 => 62,
+        3 => 38,
+        _ => 46,
+    }
 }
 
 // Leave room for the title and the bottom inset. FLTK measures the visible
 // group's bounds when deciding whether this section needs a scrollbar.
 fn section_height(section: usize) -> i32 {
-    69 + OPTIONS[section].len() as i32 * option_height(section) + 12
+    SECTION_HEADING + OPTIONS[section].len() as i32 * option_height(section) + 12
 }
 
 struct SettingsFocus {
@@ -1412,6 +1412,13 @@ impl SettingsState {
                 rows.push((name.to_owned(), ui::action_icon(action), hints));
             }
         }
+        let (zoom, column) = if cfg!(target_os = "macos") {
+            ("⌘Scroll", "⌥⇧Drag")
+        } else {
+            ("Ctrl+Scroll", "Alt+Shift+Drag")
+        };
+        rows.push(("Adjust Editor Font Size".into(), Control::Text, vec![zoom]));
+        rows.push(("Edit a Column".into(), Control::Cursor, vec![column]));
         for ((name, hint), icon) in ui::popup::editing_actions() {
             rows.push((name.into(), icon, vec![hint]));
         }

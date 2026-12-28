@@ -167,6 +167,7 @@ impl Editor {
             ));
         }
         if let Some(path) = tab.path.as_deref().filter(|_| !tab.private) {
+            self.table_action(&mut rows, path);
             self.side_action(&mut rows, path);
             self.compare_actions(&mut rows, path, false);
             rows.push((
@@ -262,6 +263,14 @@ impl Editor {
                 Message::BrowseFolder(path.clone()),
             ),
         ];
+        if self.root.as_ref() == Some(&path) {
+            rows.push((
+                Item::command("Close Folder", Control::Close)
+                    .section()
+                    .with_shortcut(Action::CloseFolder.hint(profile)),
+                Message::Do(Action::CloseFolder),
+            ));
+        }
         self.path_actions(&mut rows, &path);
         rows.extend([
             (

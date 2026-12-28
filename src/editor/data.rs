@@ -28,15 +28,21 @@ impl Editor {
             return;
         }
         let d = self.document();
-        if d.private
-            || d.read_only
-            || d.large.is_some()
-            || d.buffer.len() as usize > 2 << 20
-            || self.documents.len() >= documents::MAX_TABS
-            || self.ui.split()
-        {
-            self.ui
-                .notice("Open one editable CSV or TSV tab up to 2 MiB.");
+        let reason = if d.private {
+            Some("Table editing is unavailable in private tabs.")
+        } else if d.large.is_some() {
+            Some("Use Edit Entire File before opening a paged table.")
+        } else if d.read_only {
+            Some("Choose an editable source to open a table.")
+        } else if self.documents.len() + self.pending.len() >= documents::MAX_TABS {
+            Some("Close a tab to make room for the table.")
+        } else if self.ui.split() {
+            Some("Close split view before opening a table.")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            self.ui.notice(reason);
             return;
         }
         let name = format!("Table · {}", d.name);
@@ -58,7 +64,7 @@ impl Editor {
             source,
             sep,
         );
-        if let Err(e) = grid.refresh(&self.document().buffer) {
+        if let Err(e) = grid.refresh(id, &self.document().buffer, self.sender) {
             page.close(&mut self.ui.window);
             self.ui.notice(&e);
             return;
@@ -71,9 +77,24 @@ impl Editor {
             return;
         };
         if let Some(d) = self.documents.iter().find(|d| d.id == g.source)
-            && let Err(e) = g.refresh(&d.buffer)
+            && let Err(e) = g.refresh(id, &d.buffer, self.sender)
         {
             self.ui.notice(&e)
+        }
+    }
+    pub(super) fn finish_table_index(&mut self, id: u64, result: crate::workbench::grid::Indexed) {
+        let Some(grid) = self.grids.get_mut(&id) else {
+            return;
+        };
+        let Some(d) = self.documents.iter().find(|d| d.id == grid.source) else {
+            return;
+        };
+        let parsed = grid.finish_index(id, &d.buffer, self.sender, result);
+        if self.document().id == id {
+            self.update_status();
+            if let Err(message) = parsed {
+                self.ui.notice(&message);
+            }
         }
     }
     pub(super) fn copy_cells(&mut self, id: u64) {
@@ -146,10 +167,12 @@ impl Editor {
     }
 
     pub(super) fn edit_cell(&mut self, id: u64, r: i32, c: i32, input: Option<String>) {
-        let Some(g) = self.grids.get(&id) else { return };
         if self.document().id != id {
             return;
         }
+        let Some(g) = self.grids.get_mut(&id) else {
+            return;
+        };
         let Some(d) = self
             .documents
             .iter()

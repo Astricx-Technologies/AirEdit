@@ -65,6 +65,7 @@ pub enum Action {
     Open,
     OpenEncoded,
     OpenFolder,
+    CloseFolder,
     NewProjectFile,
     NewProjectFolder,
     Save,
@@ -273,6 +274,7 @@ impl Action {
         (Self::Open, "Open File…"),
         (Self::OpenEncoded, "Open with Encoding…"),
         (Self::OpenFolder, "Open Folder…"),
+        (Self::CloseFolder, "Close Folder"),
         (Self::NewProjectFile, "New File in Folder…"),
         (Self::NewProjectFolder, "New Folder…"),
         (Self::Save, "Save"),
@@ -452,6 +454,7 @@ impl Action {
 // Destination chosen from a file menu. Carry it alongside the exact path
 // through a pending read rather than inferring a peer when the read returns.
 pub enum FileIntent {
+    Table,
     ChooseComparison,
     CompareWith(PathBuf),
     Beside(u64),
@@ -521,6 +524,7 @@ pub enum Message {
     EndCapture,
     CopyCells(u64),
     PasteCells(u64),
+    TableIndexed(u64, Box<crate::workbench::grid::Indexed>),
     CellsPrepared(u64, Box<crate::workbench::grid::Prepared>),
     EditCell(u64, i32, i32),
     VisualTick,

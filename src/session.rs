@@ -910,13 +910,16 @@ mod tests {
     }
 
     #[test]
-    fn updates_are_opt_in_for_existing_profiles_and_owned_by_the_main_session() {
+    fn updates_default_on_for_legacy_profiles_and_belong_to_the_main_session() {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::open_in(dir.path().into()).unwrap();
         let legacy = r#"{"theme":"Slate","tabs":[{"name":"Untitled","text":"未保存","format":{"encoding":"Utf8","line_ending":"Lf","mixed":false},"cursor":0}]}"#;
         fs::write(&storage.path, legacy).unwrap();
         let mut state = storage.load().unwrap();
-        assert_eq!(state.updates.delay(500), None);
+        assert_eq!(state.updates.delay(500), Some(0));
+        state.updates.automatic = false;
+        storage.save(&state).unwrap();
+        assert_eq!(storage.load().unwrap().updates.delay(500), None);
         state.updates.automatic = true;
         state.updates.last_attempt = Some(500);
         storage.save(&state).unwrap();

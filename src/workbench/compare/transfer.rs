@@ -250,7 +250,7 @@ pub(super) fn hunk_controls(model: &Model, colors: &Colors) -> Frame {
         ) {
             pressed = None;
             if hover.take().is_some() {
-                fltk::misc::Tooltip::enter_area(strip, 0, 0, 0, 0, c"");
+                strip.set_tooltip("");
                 strip.redraw();
             }
             if event != Event::MouseWheel {
@@ -312,17 +312,11 @@ pub(super) fn hunk_controls(model: &Model, colors: &Colors) -> Frame {
             _ => target,
         };
         if hover.replace(hovered) != hovered {
-            if let Some(Arrow { side, y, .. }) = hovered {
-                fltk::misc::Tooltip::enter_area(
-                    strip,
-                    side as i32 * COLUMN,
-                    y - strip.y() - 9,
-                    COLUMN,
-                    18,
-                    crate::actions::shortcuts::transfer_hint(side),
-                );
+            if let Some(Arrow { side, .. }) = hovered {
+                strip
+                    .set_tooltip(&crate::actions::shortcuts::transfer_hint(side).to_string_lossy());
             } else {
-                fltk::misc::Tooltip::enter_area(strip, 0, 0, 0, 0, c"");
+                strip.set_tooltip("");
             }
             strip.redraw();
         }

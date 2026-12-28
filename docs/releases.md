@@ -22,18 +22,19 @@ The sole code owner cannot approve their own pull request. Their changes stay pe
 | Windows x64 portable | `AirEdit-Windows-x64-Portable.zip` | Extract the ZIP, open the top-level AirEdit.exe, then close, move the folder and verify session recovery. |
 | Linux x86-64 | `AirEdit-Linux-amd64.deb` | Check package dependencies on a compatible Debian or Ubuntu desktop, the menu entry and X11 or XWayland launch. |
 
-### Package the Windows Portable ZIP
+### Installation guides and portable packages
 
-The [portable workflow](../.github/workflows/portable.yml) verifies the 1.0.0 installer and notices against their published digests, extracts the editor and checks its SHA-256. It builds the launcher with x64 MSVC Rust and windres. The launcher sets a private profile path for the child process. It never installs files or changes the parent environment.
-
-To reproduce the archive on Windows from the repository root, use a fresh staging directory and the verified editor and notices.
+The Desktop workflow builds the Windows Portable ZIP with the same editor binary as Setup. It runs the extracted copy before and after moving it. The launcher uses a separate AirEditData profile. To repeat this on Windows, use x64 MSVC Rust and windres from the repository root with an empty staging directory and a temporary RUNNER_TEMP folder.
 
 ```powershell
-./packaging/windows/portable.ps1 -Editor payload/AirEdit.exe -Notices LICENSES.txt
-./packaging/windows/check-portable.ps1
+python scripts/release-notices.py
+./packaging/windows/portable.ps1 -Editor target/release/airedit.exe -Notices dist/LICENSES.txt
+./packaging/windows/check-portable.ps1 -EditorPath target/release/airedit.exe
 ```
 
-The check uses a temporary directory under `RUNNER_TEMP`. For another release, update the version and pinned digests before packaging. Include the ZIP itself in the published checksums.
+The three PDFs in `packaging/guides` also ship as release assets. Regenerate them with `python3 packaging/guides/generate.py` using ReportLab, Pillow and Poppler’s pdftoppm. The DMG layout uses Python with `python3 -m pip install --require-hashes -r packaging/macos/requirements.txt`. Verify the shortcut opens Privacy & Security and leaves the user in control of any exception. The guide also gives the manual path. Check the Windows installer’s guide link and the Linux guide under `/usr/share/doc/airedit`.
+
+For the AppImage, extract the verified Debian package and run `sh packaging/linux/package.sh extracted/usr/bin/airedit dist/AirEdit-Linux-x86_64.AppImage "$APP_VERSION"` with a verified x86-64 appimagetool and runtime. Check the extracted binary against the Debian binary. Add its digest to SHA256SUMS.txt before publishing.
 
 ## Check the file you downloaded
 
@@ -55,6 +56,6 @@ Get-FileHash -Algorithm SHA256 .\AirEdit-Windows-x64-Portable.zip
 
 Only proceed after the release is approved. Open **Releases → Draft a new release**. Create a new tag such as `v1.0.0` at the tested commit. Compare its full ID against the workflow run. Keep preview tags separate and mark previews as pre-releases. Verify signing and notarization status for the actual downloads before describing them to users.
 
-Remove the unreleased label from the draft heading and check that the download table matches the attached files. Copy the matching [release notes](../CHANGELOG.md), including limits and signing status. Attach the three installers, Portable ZIP, AppImage, `LICENSES.txt` and `SHA256SUMS.txt` individually. Check the preview and save the draft until sign-off. If any binary changes after signing or testing, repeat verification and regenerate the checksums.
+Remove the unreleased label from the draft heading and check that the download table matches the attached files. Copy the matching [release notes](../CHANGELOG.md), including limits and signing status. Attach the three installers, Portable ZIP, AppImage, three installation guides, `LICENSES.txt` and `SHA256SUMS.txt` individually. Check the preview and save the draft until sign-off. If any binary changes after signing or testing, repeat verification and regenerate the checksums.
 
-Once approved and published, verify all seven assets in a signed-out browser. Check the release notes and download links from the product page before deploying it. Keep older published tags intact. Give a corrected build a new tag.
+Once approved and published, verify every release asset in a signed-out browser. Check the release notes and download links from the product page before deploying it. Keep older published tags intact. Give a corrected build a new tag.

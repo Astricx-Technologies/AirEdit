@@ -23,6 +23,7 @@ impl Language {
         match (self.name, ext.as_str()) {
             ("Plain Text", _) => "plaintext",
             ("Bash", _) => "shellscript",
+            ("Batch", _) => "bat",
             ("C++", _) => "cpp",
             ("C#", _) => "csharp",
             ("CSS", "scss") => "scss",
@@ -75,6 +76,14 @@ pub static ALL: &[Language] = &[
         Some("#"),
         ["sh", "bash", "zsh", "fish"],
         [".bashrc", ".bash_profile", ".zshrc", ".zprofile"]
+    ),
+    language!(
+        "Batch",
+        "Batch File",
+        Shell,
+        Some("REM"),
+        ["bat", "cmd"],
+        []
     ),
     language!("C", "C", C, Some("//"), ["c", "h"], []),
     language!(
@@ -251,6 +260,8 @@ mod tests {
             ("launch.jsonc", "jsonc"),
             ("logs.ndjson", "jsonl"),
             ("setup.sh", "shellscript"),
+            ("setup.BAT", "bat"),
+            ("check.Cmd", "bat"),
             ("readme.txt", "plaintext"),
             ("a.h", "c"),
             ("base.scss", "scss"),
@@ -260,6 +271,24 @@ mod tests {
             assert_eq!(detect(file).server_id(file), id);
         }
         assert_eq!(named("Python").unwrap().server_id("App.tsx"), "python");
+    }
+
+    #[test]
+    fn batch_uses_the_bundled_grammar_and_round_trips_comments() {
+        let batch = detect("build.BaT");
+        assert_eq!(batch.name, "Batch");
+        let line = "  echo Hello %USERNAME%";
+        let commented = batch.toggle_comment("build.bat", line).unwrap();
+        assert_eq!(commented, "  REM echo Hello %USERNAME%");
+        assert_eq!(batch.toggle_comment("build.bat", &commented).unwrap(), line);
+        assert_eq!(
+            batch.toggle_comment("x.cmd", "remote").unwrap(),
+            "REM remote"
+        );
+        assert_eq!(batch.toggle_comment("x.cmd", "rem text").unwrap(), "text");
+        let styles = crate::syntax::highlight("REM comment\necho hello\n", batch.name);
+        assert_eq!(styles[0], b'B'); // REM is a command in the Batch grammar.
+        assert_eq!(styles[4], b'D');
     }
 
     #[test]

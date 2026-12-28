@@ -166,7 +166,9 @@ impl Editor {
             }
             Action::Undo | Action::Redo => pad.undo(action == Action::Redo),
             Action::ToggleWrap => {
-                self.ui.notice(if pad.toggle_wrap() {
+                let on = pad.toggle_wrap();
+                self.ui.set_wrap_status(Some(on));
+                self.ui.notice(if on {
                     "Word wrap on for this JSON Tools tab"
                 } else {
                     "Word wrap off for this JSON Tools tab"

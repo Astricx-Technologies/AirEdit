@@ -1,5 +1,35 @@
 # AirEdit release notes
 
+## 1.0.1
+
+AirEdit 1.0.1 makes larger spreadsheets easier to edit and brings common controls closer to your document.
+
+### What changed
+
+- **CSV and TSV** · Choose **Edit in Table** beside the file path or right-click a file in Files or its tab. Editing, saving and undo share the source document. Large tables build their index in the background. The previous 2 MiB file limit is gone.
+- **Files** · Choose **Close Folder** from the Files header, File menu or root folder’s context menu. Open documents and unsaved edits stay in place.
+- **Editing** · Toggle word wrap from the status bar. Hold Command on macOS or Ctrl on Windows and Linux while scrolling to change editor font size. Long Git branch names use available space.
+- **Interface** · Fixed blank settings sections and excessive space above shortcuts. Updated hover handling for tabs and status controls, Windows icon rendering and the hexagonal C, C++ and C# icons. AirEdit recognizes Windows batch scripts automatically.
+- **Installation** · Illustrated setup guides are included for all three systems. The macOS disk image includes a shortcut to Privacy & Security.
+
+### Updating from 1.0.0
+
+Choose **Check for Updates…** and then **Download**. Save your work and quit AirEdit before installing. Version 1.0.1 checks for updates daily by default. You can turn this off in **Settings → Advanced**. AirEdit leaves installation to you.
+
+### Downloads
+
+| System | Choose a package | Installation guide |
+| --- | --- | --- |
+| macOS on Apple silicon | [DMG](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.1/AirEdit-macOS-arm64.dmg) | [macOS guide](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.1/AirEdit-macOS-Guide.pdf) |
+| Windows x64 | [Setup EXE](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.1/AirEdit-Windows-x64-Setup.exe) or [Portable ZIP](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.1/AirEdit-Windows-x64-Portable.zip) | [Windows guide](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.1/AirEdit-Windows-Guide.pdf) |
+| Linux x86-64 | [Debian package](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.1/AirEdit-Linux-amd64.deb) or [AppImage](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.1/AirEdit-Linux-x86_64.AppImage) | [Linux guide](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.1/AirEdit-Linux-Guide.pdf) |
+
+Compare your download against [SHA256SUMS.txt](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.1/SHA256SUMS.txt). Apple has not notarized the macOS app. The Windows packages are unsigned. Review the guide before opening a download if your system displays a warning.
+
+Tables support fully loaded files up to 128 MiB, 1 million rows, 8 million fields and 1,024 columns. Files over 32 MiB may open in pages. Choose **Edit Entire File** first. The 2 MiB limit applies to a single table paste.
+
+[User guide](https://github.com/Astricx-Technologies/AirEdit/blob/v1.0.1/docs/guide.md) · [Licenses](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.1/LICENSES.txt) · [Report a problem](https://github.com/Astricx-Technologies/AirEdit/issues/new?template=bug.yml)
+
 ## 1.0.0
 
 AirEdit is the new name for RustyPad. It uses the existing desktop identity and can read the previous local profile. Save open work before switching versions. Private tabs have no recovery.

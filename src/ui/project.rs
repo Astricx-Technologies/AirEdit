@@ -139,6 +139,7 @@ pub(super) struct Project {
     width: width::Width,
     captions: Rc<RefCell<labels::Labels>>,
     heading: Frame,
+    folder_menu: Button,
     actions: Vec<Button>,
     clock: FrameClock,
     slide: crate::motion::Slide,
@@ -148,6 +149,12 @@ pub(super) struct Project {
 }
 
 impl Ui {
+    #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+    pub(crate) fn qa_files_menu(&self) -> (i32, i32) {
+        let button = &self.project.folder_menu;
+        (button.x() + button.w() / 2, button.y() + button.h() / 2)
+    }
+
     pub(crate) fn selected_for_compare(&self) -> Option<PathBuf> {
         self.project.entries.borrow().compare_left.clone()
     }
@@ -159,7 +166,7 @@ impl Ui {
 }
 
 impl Project {
-    pub fn new(sender: Sender<Message>, colors: &Colors) -> Self {
+    pub fn new(sender: Sender<Message>, colors: &Colors, profile: Rc<Cell<Profile>>) -> Self {
         let entries = Rc::new(RefCell::new(Entries {
             follow: true,
             ..Entries::default()
@@ -174,18 +181,70 @@ impl Project {
             d::draw_rectf(x, y, w, h);
             d::set_draw_color(p.line);
             d::draw_line(x, y + h - 1, x + w, y + h - 1);
+        });
+        heading.hide();
+        let mut folder_menu = appearance::button("Files", None, ButtonLook::Quiet, colors);
+        folder_menu.set_tooltip("Open or close a folder");
+        let palette = colors.clone();
+        folder_menu.draw(move |b| {
+            let p = palette.get();
+            d::set_draw_color(p.chrome);
+            d::draw_rectf(b.x(), b.y(), b.w(), b.h());
+            if b.value() || appearance::hovered(b) {
+                d::set_draw_color(p.line);
+                d::draw_rounded_rectf(b.x(), b.y(), b.w(), b.h(), 5);
+            }
             d::set_font(Font::HelveticaBold, 13);
             d::set_draw_color(p.ink);
             d::draw_text2(
                 "Files",
-                x + 13,
-                y,
-                w - 124,
-                h,
+                b.x() + 5,
+                b.y(),
+                b.w() - 16,
+                b.h(),
                 Align::Inside | Align::Left | Align::Clip,
             );
+            Control::Down.draw(
+                (b.x() + b.w() - 9, b.y() + b.h() / 2),
+                Size::Small,
+                p.theme,
+                p.muted,
+                false,
+            );
         });
-        heading.hide();
+        let menu_colors = colors.clone();
+        folder_menu.set_callback(move |button| {
+            let Some(win) = button.window() else {
+                return;
+            };
+            let entries = [
+                ("Open Folder…", Control::OpenFolder, Action::OpenFolder),
+                ("Close Folder", Control::Close, Action::CloseFolder),
+            ];
+            let items = entries
+                .iter()
+                .map(|(name, icon, action)| {
+                    popup::Item::command(name, *icon).with_shortcut(action.hint(profile.get()))
+                })
+                .collect();
+            popup::show(
+                popup::Anchor::Control(
+                    win.x_root() + button.x(),
+                    win.y_root() + button.y(),
+                    button.w(),
+                    button.h(),
+                ),
+                items,
+                None,
+                &menu_colors,
+                move |pick| {
+                    if let Some((_, _, action)) = entries.get(pick) {
+                        sender.send(Message::Do(*action));
+                    }
+                },
+            );
+        });
+        folder_menu.hide();
         let mut actions = Vec::new();
         for index in 0..2 {
             let mut button = appearance::button("", None, ButtonLook::Quiet, colors);
@@ -566,6 +625,7 @@ impl Project {
             captions,
             width,
             heading,
+            folder_menu,
             actions,
             clock,
             slide: Default::default(),
@@ -575,21 +635,23 @@ impl Project {
         }
     }
 
+    pub(super) fn clear_folder(&mut self) {
+        self.index_root = None;
+        self.entries.borrow_mut().compare_left = None;
+        self.name.reset();
+        self.name.reveal = None;
+        self.filter.field.set_value("");
+        self.filter.after = None;
+        let _ = self.load(ProjectTree::default());
+    }
+
     pub(super) fn begin_index(&mut self, root: &Path) {
         if self.index_root.as_deref() == Some(root) {
             return;
         }
-        if self.index_root.is_some() {
-            self.entries.borrow_mut().compare_left = None;
-        }
-        // A quick second folder switch can precede the first scan result.
-        // Invalidate both the visible rows and any queued Return immediately.
+        // A folder switch may precede the previous scan result.
         if self.index_root.is_some() || !self.entries.borrow().items.is_empty() {
-            self.name.reset();
-            self.name.reveal = None;
-            self.filter.field.set_value("");
-            self.filter.after = None;
-            let _ = self.load(ProjectTree::default());
+            self.clear_folder();
         }
         self.index_root = Some(root.to_owned());
     }
@@ -779,6 +841,7 @@ impl Project {
 
     pub(super) fn update_shortcuts(&mut self, profile: Profile) {
         self.filter.shortcut(profile);
+
         name_icon_button(
             &mut self.actions[3],
             "Hide sidebar",
@@ -799,6 +862,7 @@ impl Project {
             set_visible(widget, shown);
         }
         set_visible(&mut self.table, shown);
+        set_visible(&mut self.folder_menu, shown);
         if !shown {
             for rail in &mut self.rails {
                 rail.hide()
@@ -816,6 +880,7 @@ impl Project {
         let w = w - width::DIVIDER;
         let x = w - width;
         self.heading.resize(x, 0, width, header);
+        self.folder_menu.resize(x + 4, (header - 24) / 2, 54, 24);
         for (i, button) in self.actions.iter_mut().enumerate() {
             button.resize(w - 113 + i as i32 * 28, (header - 24) / 2, 25, 24);
         }

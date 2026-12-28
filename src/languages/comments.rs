@@ -30,11 +30,21 @@ impl Language {
     }
 }
 
+fn uncomment_line<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
+    if prefix == "REM" {
+        let (command, rest) = line.split_at_checked(3)?;
+        return (command.eq_ignore_ascii_case("rem")
+            && (rest.is_empty() || rest.starts_with(char::is_whitespace)))
+        .then_some(rest);
+    }
+    line.strip_prefix(prefix)
+}
+
 fn lines(source: &str, prefix: &str) -> String {
     let uncomment = source
         .split('\n')
         .filter(|s| !s.trim().is_empty())
-        .all(|s| s.trim_start_matches([' ', '\t']).starts_with(prefix));
+        .all(|s| uncomment_line(s.trim_start_matches([' ', '\t']), prefix).is_some());
     let mut text = String::with_capacity(source.len());
     for line in source.split_inclusive('\n') {
         if line.trim().is_empty() {
@@ -44,7 +54,7 @@ fn lines(source: &str, prefix: &str) -> String {
         let tail = line.trim_start_matches([' ', '\t']);
         text.push_str(&line[..line.len() - tail.len()]);
         if uncomment {
-            let content = tail.strip_prefix(prefix).unwrap_or(tail);
+            let content = uncomment_line(tail, prefix).unwrap_or(tail);
             text.push_str(content.strip_prefix(' ').unwrap_or(content));
         } else {
             text.push_str(prefix);

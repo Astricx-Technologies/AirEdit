@@ -145,7 +145,7 @@ assert r'WriteRegStr HKCU "${AppKey}\shell\open\command" "" ' + r"""'"$INSTDIR\A
 assert 'DeleteRegKey HKCU "${AppKey}"' in installer and 'UserChoice' not in installer
 formats = re.findall(r"^\s*!insertmacro Accept (\w+)$", installer, re.M)
 assert len(formats) == len(set(formats))
-assert {"txt", "md", "log", "json", "xml", "csv", "tsv", "rs", "java", "py"} <= set(formats)
+assert {"bat", "cmd", "txt", "md", "log", "json", "xml", "csv", "tsv", "rs", "java", "py"} <= set(formats)
 print(f"PASS launch declarations and {len(formats)} Windows Open With extensions (source only)")
 
 # Every shipped UI asset must be local, registered and covered by the
@@ -158,6 +158,7 @@ material.update(re.findall(r'icons/material/([\w-]+)\.svg', registry))
 for family, expected, license_name in (
     ("hugeicons", hugeicons, "Hugeicons"),
     ("material", material, "Material-Icon-Theme"),
+    ("devicon", set(re.findall(r'icons/devicon/([a-z]+)\.svg', registry)), "Devicon"),
 ):
     directory = Path("assets/icons") / family
     registered = {p.stem for p in directory.glob("*.svg")}

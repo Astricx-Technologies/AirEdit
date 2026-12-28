@@ -235,15 +235,19 @@ macro_rules! file_icons {
         pub enum FileIcon {
             #[default]
             Document,
+            C, Cpp, CSharp,
             $($kind),+
         }
 
         impl FileIcon {
             #[cfg(test)]
-            const ALL: &'static [Self] = &[Self::Document, $(Self::$kind),+];
+            const ALL: &'static [Self] = &[Self::Document, Self::C, Self::Cpp, Self::CSharp, $(Self::$kind),+];
 
             fn asset(self, theme: Theme) -> &'static str {
                 match self {
+                    Self::C => include_str!("../assets/icons/devicon/c.svg"),
+                    Self::Cpp => include_str!("../assets/icons/devicon/cplusplus.svg"),
+                    Self::CSharp => include_str!("../assets/icons/devicon/csharp.svg"),
                     Self::Document => include_str!("../assets/icons/material/document.svg"),
                     Self::Toml if theme == Theme::White => {
                         include_str!("../assets/icons/material/toml_light.svg")
@@ -268,9 +272,6 @@ file_icons! {
     Markdown => "markdown",
     Yaml => "yaml",
     Toml => "toml",
-    C => "c",
-    Cpp => "cpp",
-    CSharp => "csharp",
     Go => "go",
     Swift => "swift",
     Html => "html",
@@ -321,7 +322,6 @@ impl FileIcon {
             "jsx" => Self::React,
             "tsx" => Self::ReactTypeScript,
             "sqlite" | "db" => Self::Database,
-            "bat" | "cmd" => Self::Shell,
             "log" => Self::Log,
             "conf" | "config" | "ini" | "properties" => Self::Settings,
             "pdf" => Self::Pdf,
@@ -424,12 +424,7 @@ fn draw(asset: &'static str, treatment: Treatment, center: (i32, i32), size: Siz
             .image(treatment, || {
                 let data = match treatment {
                     Treatment::Tint(color) => {
-                        let glyph = asset.replace("currentColor", &hex(color));
-                        if size.pixels() < 16 {
-                            Cow::Owned(glyph.replace("stroke-width=\"1.5\"", "stroke-width=\"2\""))
-                        } else {
-                            Cow::Owned(glyph)
-                        }
+                        Cow::Owned(control_svg(asset, color, size, cfg!(windows)))
                     }
                     Treatment::Contrast(background) => adjust_file_colors(asset, background),
                 };
@@ -443,6 +438,36 @@ fn draw(asset: &'static str, treatment: Treatment, center: (i32, i32), size: Siz
             image.draw(center.0 - w / 2, center.1 - h / 2, w, h);
         }
     });
+}
+
+// FLTK rasterizes the vector for the monitor's actual scale. A 1.5-unit
+// stroke on a 24-unit canvas can leave only two half-covered pixels on GDI.
+// Keep compact controls legible without enlarging the icons or hit targets.
+fn control_svg(asset: &str, color: [u8; 3], size: Size, windows: bool) -> String {
+    let glyph = asset.replace("currentColor", &hex(color));
+    match (size, windows) {
+        (Size::Small | Size::Indicator, _) | (Size::Compact, true) => {
+            glyph.replace("stroke-width=\"1.5\"", "stroke-width=\"2\"")
+        }
+        (Size::Standard, true) => glyph.replace("stroke-width=\"1.5\"", "stroke-width=\"1.8\""),
+        _ => glyph,
+    }
+}
+
+#[test]
+fn windows_small_controls_keep_the_vector_and_have_a_visible_stroke() {
+    let icon = hugeicon!("GitMerge");
+    for (size, width) in [
+        (Size::Small, "2"),
+        (Size::Compact, "2"),
+        (Size::Standard, "1.8"),
+    ] {
+        let svg = control_svg(icon, [32, 48, 60], size, true);
+        assert!(svg.contains(&format!("stroke-width=\"{width}\"")));
+        assert!(svg.contains("viewBox=\"0 0 24 24\""));
+        assert!(!svg.contains("currentColor"));
+    }
+    assert!(control_svg(icon, [0; 3], Size::Compact, false).contains("stroke-width=\"1.5\""));
 }
 
 fn hex([r, g, b]: [u8; 3]) -> String {
@@ -510,6 +535,8 @@ pub const LICENSES: &str = concat!(
     include_str!("../assets/licenses/Hugeicons.txt"),
     "\n\nMaterial Icon Theme\n\n",
     include_str!("../assets/licenses/Material-Icon-Theme.txt"),
+    "\n\nDevicon\n\n",
+    include_str!("../assets/licenses/Devicon.txt"),
     "\n\nJetBrains Mono and AirEdit Mono (modified operator shaping)\n\n",
     include_str!("../assets/licenses/JetBrains-Mono-OFL.txt"),
 );
@@ -566,6 +593,9 @@ mod tests {
             (".gitignore", FileIcon::Git),
             ("View.TSX", FileIcon::ReactTypeScript),
             ("main.rs", FileIcon::Rust),
+            ("stack.c", FileIcon::C),
+            ("stack.hpp", FileIcon::Cpp),
+            ("Stack.CS", FileIcon::CSharp),
             ("migration.sql", FileIcon::Database),
             ("Untitled", FileIcon::Document),
             ("sample.unknown", FileIcon::Document),

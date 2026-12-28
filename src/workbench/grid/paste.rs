@@ -24,7 +24,7 @@ pub(crate) struct Prepared {
 
 impl Sheet {
     fn plan(&self, bounds: Bounds, input: &str) -> Result<Change, String> {
-        if input.len() > LIMIT || input.contains('\0') {
+        if input.len() > crate::tools::MAX_BYTES || input.contains('\0') {
             return Err("Paste up to 2 MiB of text without null bytes.".into());
         }
         let text = input.replace("\r\n", "\n").replace('\r', "\n");
@@ -82,7 +82,7 @@ impl Sheet {
                     cursor = span.end;
                     result.push_str(&self.encoded(span, &new)?);
                     if result.len() > LIMIT {
-                        return Err("Paste exceeds the 2 MiB table limit.".into());
+                        return Err("Paste exceeds the 128 MiB document limit.".into());
                     }
                 }
             }
@@ -250,12 +250,12 @@ mod tests {
         for data in [
             "x".repeat(65537),
             "\t".repeat(100_000),
-            "x".repeat(LIMIT + 1),
+            "x".repeat(crate::tools::MAX_BYTES + 1),
         ] {
             assert!(s.plan((0, 0, 0, 0), &data).is_err());
         }
-        let near = Sheet::parse(format!("a,{}", "z".repeat(LIMIT - 2)), b',').unwrap();
-        assert!(near.plan((0, 0, 0, 0), "aa").is_err());
+        let wide = "a,".repeat(MAX_COLUMNS);
+        assert!(Sheet::parse(wide, b',').err().unwrap().contains("columns"));
     }
 
     #[test]
