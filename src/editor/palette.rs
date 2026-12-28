@@ -21,6 +21,7 @@ pub(crate) use timeline::TimelineResult;
 
 #[derive(Clone)]
 pub(super) enum Choice {
+    SavedTheme(String, bool),
     MaskedKey(u64, u64, i32),
     LogLine(u64, u64, i32),
     InspectFile(PathBuf, super::documents::Inspect),
@@ -791,6 +792,10 @@ impl Editor {
                             });
                             (detail, Some(PaletteIcon::Control(Control::Sliders)))
                         }
+                        Choice::SavedTheme(_, _) => (
+                            "Imported".into(),
+                            Some(PaletteIcon::Control(Control::Palette)),
+                        ),
                         Choice::Action(Action::Theme(theme)) => (
                             if self.theme == *theme {
                                 "Current".into()
@@ -1090,6 +1095,14 @@ impl Editor {
                                 Some(Sample::Tool(self.ui.toolbar_pins & (1 << i) != 0))
                             }
                             Choice::Font(_, font) => Some(Sample::Font(*font)),
+                            Choice::SavedTheme(name, _) => self
+                                .custom_theme
+                                .iter()
+                                .chain(&self.other_themes)
+                                .find(|c| &c.name == name)
+                                .map(|c| {
+                                    Sample::Theme(Box::new(crate::appearance::Palette::custom(c)))
+                                }),
                             Choice::Action(Action::Theme(theme)) => {
                                 use crate::appearance::Palette;
                                 let preview = match theme {
@@ -1287,6 +1300,12 @@ impl Editor {
         }
         match choice {
             Choice::Scope(..) | Choice::Filter(_) | Choice::JsonField(_) => unreachable!(),
+            Choice::SavedTheme(name, true) => self.forget_theme(&name),
+            Choice::SavedTheme(name, false) => {
+                if let Some(c) = self.other_themes.iter().find(|c| c.name == name).cloned() {
+                    self.use_custom_theme(c);
+                }
+            }
             Choice::LogLine(id, rev, line) => self.goto_log_line(id, rev, line),
             Choice::MaskedKey(id, revision, line) => {
                 self.action(Action::LocateIssue(id, revision, line))
@@ -2201,20 +2220,37 @@ impl Editor {
     }
 
     pub(super) fn choose_theme(&mut self) {
-        self.choices(
-            "Theme",
-            Theme::ALL
-                .into_iter()
-                .filter_map(|theme| {
-                    let name = if theme == Theme::Custom {
-                        self.custom_theme.as_ref()?.name.clone()
-                    } else {
-                        theme.label().into()
-                    };
-                    Some((name, Choice::Action(Action::Theme(theme))))
-                })
-                .collect(),
+        let mut items: Vec<_> = Theme::ALL
+            .into_iter()
+            .filter_map(|theme| {
+                let name = if theme == Theme::Custom {
+                    self.custom_theme.as_ref()?.name.clone()
+                } else {
+                    theme.label().into()
+                };
+                Some((name, Choice::Action(Action::Theme(theme))))
+            })
+            .collect();
+        items.extend(
+            self.other_themes
+                .iter()
+                .map(|t| (t.name.clone(), Choice::SavedTheme(t.name.clone(), false))),
         );
+        items.push((
+            "Import Custom Theme…".into(),
+            Choice::Action(Action::ImportTheme),
+        ));
+        items.push((
+            "Export Current Theme…".into(),
+            Choice::Action(Action::ExportTheme),
+        ));
+        if self.custom_theme.is_some() {
+            items.push((
+                "Remove Imported Theme…".into(),
+                Choice::Action(Action::RemoveTheme),
+            ));
+        }
+        self.choices("Theme", items);
     }
 
     pub(super) fn choose_shortcut(&mut self) {

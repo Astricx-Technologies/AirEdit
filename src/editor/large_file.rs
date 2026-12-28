@@ -286,11 +286,16 @@ impl Editor {
         let id = doc.id;
         let text = doc.buffer.text();
         patch.revision = doc.buffer.revision();
+        // The original page may use CRLF. Reserve one extra byte per newline.
+        let upper = patch.stamp.len() - (patch.end - patch.start)
+            + text.len() as u64
+            + memchr::memchr_iter(b'\n', text.as_bytes()).count() as u64;
         let detail = format!(
-            "Replace bytes {} to {} in {}? The editor will stream a new copy to disk and replace the original. Keep a backup for recovery.",
+            "Replace bytes {}–{} (end excluded) in {}? Allow up to {} MiB free for a new copy of the file. Keep a backup. Undo only affects the page draft.",
             patch.start,
             patch.end,
-            patch.path.display()
+            patch.path.display(),
+            upper.div_ceil(1 << 20)
         );
         if !self
             .ui
@@ -302,7 +307,9 @@ impl Editor {
         self.ui.notice("Writing large file…");
         let sender = self.sender;
         std::thread::spawn(move || {
-            let result = large::commit(&patch, &text);
+            let result = large::commit(&patch, &text, |percent, seconds| {
+                sender.send(Message::PageWriteProgress(id, percent, seconds));
+            });
             sender.send(Message::PageWritten(id, patch, result));
         });
     }
@@ -317,6 +324,7 @@ impl Editor {
         let stamp = match outcome {
             Ok(stamp) => stamp,
             Err(e) => {
+                self.ui.notice("Page edit still in draft.");
                 self.error("Could not apply page edit", e);
                 return;
             }
@@ -369,7 +377,7 @@ impl Editor {
                     format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
                 };
                 crate::ui::PageInfo {
-                    label: format!("Read-only  ·  {size}"),
+                    label: format!("Paged  ·  {size}"),
                     bytes: format!("Page byte range {}–{} (end excluded)", page.start, page.end),
                     previous: page.index > 0,
                     next: page.boundary < stamp.len(),
@@ -432,8 +440,10 @@ impl Editor {
             let status = if key.0.is_empty() {
                 String::new()
             } else {
-                format!("Press {}", crate::actions::shortcuts::ENTER)
+                format!("{} to scan", crate::actions::shortcuts::ENTER)
             };
+            self.ui
+                .notice("Find scans the entire file on disk, one line at a time.");
             self.ui
                 .set_find_status(&status, key.1.case_sensitive, key.1.regex, false);
             self.paint_editor();

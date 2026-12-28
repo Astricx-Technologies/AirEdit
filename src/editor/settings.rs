@@ -123,11 +123,106 @@ impl Editor {
         }
         match crate::theme::Custom::load(&dialog.filename()) {
             Ok(custom) => {
-                self.custom_theme = Some(custom);
+                if self
+                    .custom_theme
+                    .iter()
+                    .chain(&self.other_themes)
+                    .any(|c| c.name == custom.name)
+                    && !self.ui.confirm_change(
+                        "Replace imported theme?",
+                        &format!(
+                            "A theme named “{}” already exists in this window.",
+                            custom.name
+                        ),
+                        "Replace",
+                        true,
+                    )
+                {
+                    return;
+                }
+                self.use_custom_theme(custom);
+            }
+            Err(error) => self.error("Could not import theme", error),
+        }
+    }
+
+    pub(super) fn use_custom_theme(&mut self, theme: crate::theme::Custom) {
+        match crate::theme::remember(&mut self.custom_theme, &mut self.other_themes, theme) {
+            Ok(()) => {
                 self.set_theme(Theme::Custom);
                 self.schedule_checkpoint();
             }
-            Err(error) => self.error("Could not import theme", error),
+            Err(error) => self.error("Could not add theme", error),
+        }
+    }
+
+    pub(super) fn remove_theme(&mut self) {
+        let choices: Vec<_> = self
+            .custom_theme
+            .iter()
+            .chain(&self.other_themes)
+            .map(|t| {
+                (
+                    t.name.clone(),
+                    super::palette::Choice::SavedTheme(t.name.clone(), true),
+                )
+            })
+            .collect();
+        if choices.is_empty() {
+            self.ui.notice("No imported themes in this window.");
+        } else {
+            self.choices("Remove imported theme", choices);
+        }
+    }
+
+    pub(super) fn forget_theme(&mut self, name: &str) {
+        if !self.ui.confirm_change(
+            "Remove imported theme?",
+            &format!("Remove “{name}” from this window? The original JSON file stays on disk."),
+            "Remove",
+            true,
+        ) {
+            return;
+        }
+        if self.custom_theme.as_ref().is_some_and(|t| t.name == name) {
+            self.custom_theme = self.other_themes.pop();
+            if self.theme == Theme::Custom {
+                self.set_theme(Theme::System);
+            }
+        } else {
+            self.other_themes.retain(|t| t.name != name);
+        }
+        self.schedule_checkpoint();
+    }
+
+    pub(super) fn export_theme(&mut self) {
+        let name = match (self.theme, self.custom_theme.as_ref()) {
+            (Theme::Custom, Some(c)) => c.name.clone(),
+            _ => format!("My {}", self.ui.colors.get().theme.label()),
+        };
+        let theme = crate::theme::Custom::snapshot(name, self.ui.colors.get());
+        let mut dialog = FileDialog::new(FileDialogType::BrowseSaveFile);
+        dialog.set_title("Export Theme to a New File");
+        dialog.set_filter("AirEdit theme\t*.json");
+        dialog.set_preset_file("AirEdit-theme.json");
+        if !matches!(dialog.try_show(), Ok(FileDialogAction::Success)) {
+            return;
+        }
+        let mut path = dialog.filename();
+        if path.extension().is_none() {
+            path.set_extension("json");
+        }
+        let bytes = match serde_json::to_vec_pretty(&theme) {
+            Ok(bytes) => bytes,
+            Err(e) => return self.error("Could not export theme", e),
+        };
+        match crate::files::write_checked(&path, None, &bytes, false) {
+            Ok(()) => self.ui.notice("Theme exported."),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => self.error(
+                "File already exists",
+                "Export the theme with a new filename.",
+            ),
+            Err(e) => self.error("Could not export theme", e),
         }
     }
 

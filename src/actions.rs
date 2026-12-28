@@ -211,6 +211,8 @@ pub enum Action {
     TestRegex,
     SelectTheme,
     ImportTheme,
+    ExportTheme,
+    RemoveTheme,
     SelectFont,
     FontIncrease,
     FontDecrease,
@@ -502,6 +504,8 @@ impl Action {
         ),
         (Self::ToggleJsonRecovery, "Toggle JSON Tools Input Recovery"),
         (Self::IconLicenses, "Third-party Icon Licenses…"),
+        (Self::ExportTheme, "Export Current Theme…"),
+        (Self::RemoveTheme, "Remove Imported Theme…"),
     ];
 }
 
@@ -601,6 +605,7 @@ pub enum Message {
     CompareLog(u64),
     SettingsFrame,
     DismissSettings,
+    SearchSettings,
     TabFrame,
     ProjectFrame,
     MoveInspector(bool),
@@ -754,6 +759,7 @@ pub enum Message {
     Folder(crate::folder_ui::Event),
     FolderFilters(u64, io::Result<Box<folder::scope::Inventory>>),
     FolderPreview(u64, io::Result<(PathBuf, folder::Preview)>),
+    PageWriteProgress(u64, u8, u64),
     PageWritten(
         u64,
         crate::large::Patch,

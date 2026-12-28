@@ -132,6 +132,11 @@ pub(crate) const ITEMS: &[(&str, Action)] = &[
     ("View/Appearance/Choose Layout…", Action::Layout),
     ("View/Appearance/Theme…", Action::SelectTheme),
     ("View/Appearance/Import Custom Theme…", Action::ImportTheme),
+    ("View/Appearance/Export Current Theme…", Action::ExportTheme),
+    (
+        "View/Appearance/Remove Imported Theme…",
+        Action::RemoveTheme,
+    ),
     (
         "View/Appearance/Visible Whitespace",
         Action::ToggleWhitespace,
@@ -238,7 +243,7 @@ pub(crate) const DIVIDERS: &[&str] = &[
     "View/Tabs/Previous Tab",
     "View/Panes/Focus Previous Pane",
     "View/Panes",
-    "View/Appearance/Import Custom Theme…",
+    "View/Appearance/Remove Imported Theme…",
     "View/Font/Editor Font…",
     "View/Font",
     "Find/Search Everywhere…",
