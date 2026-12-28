@@ -96,7 +96,7 @@ impl Ui {
             || !f.clear.visible()
             || f.empty.visible() != (count == 0)
             || f.field.x() + f.field.w() >= f.clear.x()
-            || p.table.y() + p.table.h() != f.bar.y()
+            || f.bar.y() + f.bar.h() != p.table.y()
             || actual != first
             || !f.field.has_focus()
             || !f.field.tooltip().unwrap_or_default().contains("⇧⌘E")

@@ -12,6 +12,7 @@ pub enum SaveDecision {
 }
 
 pub(crate) enum OpenFallback {
+    Reveal,
     Encoding,
     Cancel,
     Hex,
@@ -227,6 +228,47 @@ impl Ui {
         path: &std::path::Path,
         error: &std::io::Error,
     ) -> OpenFallback {
+        if let Some(info) = error
+            .get_ref()
+            .and_then(|e| e.downcast_ref::<crate::large::Container>())
+        {
+            let reveal = if cfg!(windows) {
+                "Show in Explorer"
+            } else if cfg!(target_os = "macos") {
+                "Show in Finder"
+            } else {
+                "Show in Folder"
+            };
+            let inspect = if info.source {
+                "Open RTF Source…"
+            } else {
+                "Hex Viewer"
+            };
+            let explanation = if info.source {
+                "Open the markup as text, or locate the document to choose a rich text editor."
+            } else {
+                "Inspect bytes read-only, or locate this file to choose a suitable viewer."
+            };
+            return match self.notice_dialog(
+                "Choose how to view this file",
+                &format!(
+                    "{}\n{info}\n\n{explanation}",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                ),
+                Control::Binary,
+                &[
+                    (inspect, ButtonLook::Quiet),
+                    ("Cancel", ButtonLook::Outline),
+                    (reveal, ButtonLook::Primary),
+                ],
+                1,
+            ) {
+                Some(0) if info.source => OpenFallback::Encoding,
+                Some(0) => OpenFallback::Hex,
+                Some(2) => OpenFallback::Reveal,
+                _ => OpenFallback::Cancel,
+            };
+        }
         match self.notice_dialog(
             "Couldn’t open as text",
             &format!(
@@ -255,6 +297,36 @@ impl Ui {
             &[("OK", ButtonLook::Primary)],
             0,
         );
+    }
+
+    pub(crate) fn masked_line(&self, number: i32, line: &str) -> bool {
+        let title = format!("Configuration · Line {number}");
+        match self.notice_dialog(
+            &title,
+            "Reveal just this source line here, or open the full document?",
+            Control::Lock,
+            &[
+                ("Cancel", ButtonLook::Quiet),
+                ("Go to source", ButtonLook::Outline),
+                ("Reveal line", ButtonLook::Primary),
+            ],
+            0,
+        ) {
+            Some(1) => true,
+            Some(2) => {
+                self.notice_dialog(
+                    &title,
+                    line,
+                    Control::Lock,
+                    &[
+                        ("Hide", ButtonLook::Primary),
+                        ("Go to source", ButtonLook::Outline),
+                    ],
+                    0,
+                ) == Some(1)
+            }
+            _ => false,
+        }
     }
 
     fn notice_dialog(

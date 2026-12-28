@@ -60,12 +60,12 @@ impl Run {
                 let offsets = || panes.each_ref().map(|p| p.scroll_col());
                 let start = offsets();
                 for (side, dx) in [(0, 1), (0, -1), (1, 1), (1, -1)] {
-                    let x = edge + gap * (side as i32 * 2 + 1) / 4;
+                    let x = edge + gap * (side * 2 + 1) / 4;
                     let handled = native::wheel_over(&editor.ui.window, x, pane.y() + 40, dx, 0);
                     native::render(&editor.ui.window)?;
                     let mut expected = start;
                     if dx > 0 {
-                        expected[side] += 18;
+                        expected = start.map(|offset| offset + 18);
                     }
                     if !handled || offsets() != expected || !pane.has_focus() {
                         return Err(format!(
@@ -76,7 +76,37 @@ impl Run {
                     }
                 }
                 eprintln!(
-                    "PASS horizontal motion followed the transfer column without taking focus"
+                    "PASS horizontal motion from either transfer column moved both panes without taking focus"
+                );
+                // Also exercise the text area and the native scrollbar
+                // observer in both directions, with no cursor navigation.
+                for side in 0..2 {
+                    let x = panes[side].x() + 90;
+                    if !native::wheel_over(&editor.ui.window, x, pane.y() + 40, 1, 0) {
+                        return Err("Text pane did not handle a horizontal wheel".into());
+                    }
+                    native::render(&editor.ui.window)?;
+                    if offsets() != start.map(|x| x + 18) {
+                        return Err(format!(
+                            "Text pane {side} failed to pan its peer: {:?}",
+                            offsets()
+                        ));
+                    }
+                    let [mut bar, _] = crate::appearance::text_scrollbars(&panes[side])
+                        .ok_or("missing horizontal scrollbar")?;
+                    bar.set_value(f64::from(start[side]));
+                    bar.do_callback();
+                    view.update(id, editor.sender);
+                    native::render(&editor.ui.window)?;
+                    if offsets() != start || !pane.has_focus() {
+                        return Err(format!(
+                            "Scrollbar {side} failed to return both panes: {:?}",
+                            offsets()
+                        ));
+                    }
+                }
+                eprintln!(
+                    "PASS both text panes and both native horizontal scrollbars moved the peer"
                 );
                 pane.set_insert_position(pos + 4);
                 pane.buffer().unwrap().select(pos, pos + 4);
@@ -89,9 +119,9 @@ impl Run {
             1 | 2 => {
                 let side = usize::from(self.review_step == 1);
                 let pane = view.editor(side);
-                if resized && pane.w() != 664 {
+                if resized && pane.w() != 658 {
                     return Err(format!(
-                        "Swap step {} expected width 664, got {}",
+                        "Swap step {} expected width 658, got {}",
                         self.review_step,
                         pane.w()
                     ));
@@ -181,7 +211,7 @@ impl Run {
                     "PASS Compare pane focus and Unified swap retained the selected source line"
                 );
                 if resized {
-                    if view.editor(0).w() != 664 || view.editor(1).w() != 472 {
+                    if view.editor(0).w() != 658 || view.editor(1).w() != 466 {
                         return Err("Unified toggle lost the preferred widths".into());
                     }
                     eprintln!(

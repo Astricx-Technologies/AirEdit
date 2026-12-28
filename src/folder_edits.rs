@@ -21,6 +21,11 @@ pub struct Sheet {
 
 impl Sheet {
     pub fn open(request: Request, preview: std::sync::Arc<Preview>) -> io::Result<(Self, String)> {
+        if !preview.live.is_empty() {
+            return Err(files::invalid(
+                "Save matching unsaved tabs and search again before editing results.",
+            ));
+        }
         let pattern = compile(&request)?;
         let mut rows = Vec::new();
         let mut text = String::new();
@@ -50,7 +55,7 @@ impl Sheet {
                     .find('\n')
                     .map_or(file.text.len(), |n| at + n);
                 until = Some(end);
-                let prefix = format!("{}  {}:{line}  │ ", rows.len() + 1, path);
+                let prefix = format!("{path}:{line}  │ ");
                 if rows.len() >= ROW_LIMIT
                     || text.len() + prefix.len() + end - start + 1 > SHEET_LIMIT
                 {
@@ -232,6 +237,8 @@ mod tests {
             .replacen("cat\n", "elephant\n", 1)
             .replace("cat\n", "dog\n");
         let mut draft = crate::session::Draft {
+            wrap: None,
+            sql_dialect: Default::default(),
             preloaded: None,
             indent: Default::default(),
             review: None,

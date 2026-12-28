@@ -2,7 +2,7 @@
 //! arrow must never be hit-tested against the left file's line numbers.
 use super::*;
 
-pub(super) const WIDTH: i32 = 44;
+pub(super) const WIDTH: i32 = 56;
 const COLUMN: i32 = WIDTH / 2;
 const HALF: i32 = COLUMN / 2;
 
@@ -289,28 +289,28 @@ pub(super) fn hunk_controls(model: &Model, colors: &Colors) -> Frame {
             for &Target { index, y } in &frame.columns[side] {
                 let hovered = over.is_some_and(|a| a.side == side && a.index == index);
                 let active = emphasized == Some(index);
-                if hovered {
-                    d::set_draw_color(p.accent);
-                    d::draw_rectf(
-                        if side == 0 {
-                            strip.x()
-                        } else {
-                            strip.x() + strip.w() - 3
-                        },
-                        y - 9,
-                        3,
-                        18,
-                    );
-                }
-                if active {
-                    d::set_draw_color(if hovered { p.focus } else { tint });
-                    appearance::fill_rounded(x - 10, y - 9, 20, 18, 5);
-                }
+                let bg = if hovered {
+                    p.accent
+                } else if active {
+                    p.focus
+                } else {
+                    p.paper
+                };
+                d::set_draw_color(if hovered { p.accent } else { p.line });
+                appearance::fill_rounded(x - 13, y - 9, 26, 18, 6);
+                d::set_draw_color(bg);
+                appearance::fill_rounded(x - 12, y - 8, 24, 16, 5);
                 icon.draw(
                     (x, y),
                     crate::icons::Size::Compact,
                     p.theme,
-                    if active { p.accent } else { p.ink },
+                    if hovered {
+                        appearance::legible(Color::White, bg)
+                    } else if active {
+                        appearance::legible(p.accent, bg)
+                    } else {
+                        p.muted
+                    },
                     hovered,
                 );
             }

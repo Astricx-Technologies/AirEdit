@@ -42,7 +42,7 @@ impl Run {
             return Ok(false);
         }
         let stage = self.review_step - 1;
-        if view.editor(0).w() != 678 || view.editor(1).w() != 458 {
+        if view.editor(0).w() != 672 || view.editor(1).w() != 452 {
             return Err(format!(
                 "Wrong pane widths after drag at step {stage}: {}, {}",
                 view.editor(0).w(),

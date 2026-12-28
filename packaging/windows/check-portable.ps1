@@ -18,7 +18,7 @@ $document = Join-Path $dir 'sample & test 東京.txt'
 Set-Content -LiteralPath $document 'Portable profile test'
 function Test-PortableWindow([string]$root, [bool]$withDocument) {
     $launcher = Join-Path $root 'AirEdit.exe'
-    if ((Get-Item -LiteralPath $launcher).VersionInfo.ProductVersion -ne '1.0.3') { throw 'Missing version' }
+    if ((Get-Item -LiteralPath $launcher).VersionInfo.ProductVersion -ne '1.0.4') { throw 'Missing version' }
     $options = @{FilePath=$launcher; PassThru=$true; WorkingDirectory=$dir}
     if ($withDocument) { $options.ArgumentList = '-- "' + $document + '"' }
     $process = Start-Process @options

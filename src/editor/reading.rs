@@ -116,6 +116,7 @@ impl Editor {
             self.sender,
             id,
             doc.buffer.clone(),
+            doc.name.to_ascii_lowercase().ends_with(".mdx"),
         );
         self.mount_page(name, page);
     }
@@ -235,6 +236,37 @@ impl Editor {
         }
     }
 
+    pub(super) fn inspect_log(&mut self, id: u64) {
+        if self.document().id != id {
+            return;
+        }
+        let Some(log) = self.log_view(id) else {
+            return;
+        };
+        if log.problems.is_empty() {
+            self.ui.notice("No errors or stack frames in this view.");
+            return;
+        }
+        let rev = log.output.revision();
+        let rows = log
+            .problems
+            .iter()
+            .map(|(name, line)| {
+                (
+                    format!("{name}    ·    Line {line}"),
+                    palette::Choice::LogLine(id, rev, *line),
+                )
+            })
+            .collect();
+        self.choices("Error groups and stack frames", rows);
+    }
+
+    pub(super) fn goto_log_line(&mut self, id: u64, rev: u64, line: i32) {
+        if self.document().id != id || !self.log_view(id).is_some_and(|log| log.jump(rev, line)) {
+            self.ui
+                .notice("The live view changed. Reopen Errors to refresh.");
+        }
+    }
     pub(super) fn pin_log(&mut self, id: u64) {
         if let Some(log) = self.log_view(id) {
             log.pin();

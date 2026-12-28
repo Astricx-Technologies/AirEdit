@@ -21,6 +21,10 @@ pub(crate) use timeline::TimelineResult;
 
 #[derive(Clone)]
 pub(super) enum Choice {
+    MaskedKey(u64, u64, i32),
+    LogLine(u64, u64, i32),
+    InspectFile(PathBuf, super::documents::Inspect),
+    Scope(crate::folder::scope::Pick, Option<bool>),
     Indent(u64, crate::indent::Indent),
     Layout(super::writing::Layout),
     Spell(String, bool),
@@ -53,7 +57,7 @@ pub(super) enum Choice {
     Completion(u64, u64, std::ops::Range<i32>, String),
     Group(usize, bool),
     Pair(PathBuf, PathBuf),
-    History(crate::history::Version),
+    History(Arc<Vec<crate::history::Version>>, usize),
     Timeline(PathBuf),
     CompareTab(u64, bool),
     CompareMarked(PathBuf, bool),
@@ -537,13 +541,28 @@ impl Editor {
                     };
                     matches.push((rank, row, doc.id));
                 }
-                matches.sort_by_key(|x| x.0);
+                let recent = self.recent_tabs && lower.is_empty();
+                if recent {
+                    matches.sort_by_key(|x| {
+                        self.tab_history
+                            .iter()
+                            .rev()
+                            .position(|&id| id == x.2)
+                            .unwrap_or(usize::MAX)
+                    });
+                } else {
+                    matches.sort_by_key(|x| x.0);
+                }
                 for (_, row, id) in matches {
                     rows.push(row);
                     choices.push(Choice::Tab(id));
                 }
                 if reset && lower.is_empty() {
-                    self.palette.position = self.active;
+                    self.palette.position = if recent && choices.len() > 1 {
+                        1
+                    } else {
+                        self.active
+                    };
                 }
             }
             Mode::Commands => {
@@ -663,6 +682,49 @@ impl Editor {
                     let mut shortcut = "";
                     let mut title = label.as_str();
                     let (detail, icon) = match choice {
+                        Choice::LogLine(..) => {
+                            (String::new(), Some(PaletteIcon::Control(Control::Warning)))
+                        }
+                        Choice::MaskedKey(_, _, line) => (
+                            format!("Value hidden, line {line}"),
+                            Some(PaletteIcon::Control(Control::Lock)),
+                        ),
+                        Choice::InspectFile(path, action) => {
+                            use super::documents::Inspect::*;
+                            let icon = match action {
+                                Preview => PaletteIcon::File(FileIcon::Image),
+                                Hex => PaletteIcon::Control(Control::Binary),
+                                Reveal => PaletteIcon::Control(Control::OpenFolder),
+                                Source => PaletteIcon::Control(Control::Code),
+                                #[cfg(target_os = "macos")]
+                                QuickLook => PaletteIcon::Control(Control::Search),
+                                External => {
+                                    PaletteIcon::File(FileIcon::for_name(&path.to_string_lossy()))
+                                }
+                            };
+                            (String::new(), Some(icon))
+                        }
+                        Choice::Scope(pick, checked) => {
+                            use crate::folder::scope::Pick::*;
+                            let (detail, icon) = match checked {
+                                Some(true) => ("Included", Control::CheckedBox),
+                                Some(false) if *pick == AllTypes => {
+                                    ("Custom selection", Control::EmptyBox)
+                                }
+                                Some(false) => ("Excluded", Control::EmptyBox),
+                                None => (
+                                    "",
+                                    match pick {
+                                        Done => Control::Check,
+                                        Reset => Control::Reload,
+                                        Folders => Control::OpenFolder,
+                                        Types => Control::Sliders,
+                                        _ => Control::Forward,
+                                    },
+                                ),
+                            };
+                            (detail.into(), Some(PaletteIcon::Control(icon)))
+                        }
                         Choice::CompareBrowse => (
                             String::new(),
                             Some(PaletteIcon::Control(Control::OpenFolder)),
@@ -742,13 +804,43 @@ impl Editor {
                             })),
                         ),
                         Choice::Action(Action::Profile(p)) => (
-                            if *p == profile {
-                                "Current".into()
-                            } else {
-                                String::new()
+                            {
+                                let next = |a: Action| a.hint(*p);
+                                let mut details = vec![];
+                                for (a, name) in [
+                                    (Action::Duplicate, "Duplicate"),
+                                    (Action::AddNextCursor, "Next match"),
+                                    (Action::Print, "Print"),
+                                    (Action::QuickOpen, "Quick Open"),
+                                ] {
+                                    let key = next(a);
+                                    if !key.is_empty() && (*p == profile || key != a.hint(profile))
+                                    {
+                                        details.push(format!("{name} {key}"));
+                                    }
+                                }
+                                if *p == profile {
+                                    details.insert(0, "Current".to_string());
+                                } else if details.is_empty() {
+                                    details.push("Same active shortcuts".into());
+                                }
+                                details.join(" · ")
                             },
                             Some(PaletteIcon::Control(Control::Keyboard)),
                         ),
+                        Choice::Action(Action::ToggleToolbarPin(i)) => {
+                            let action = crate::ui::PINNABLE[*i].1;
+                            title = crate::ui::PINNABLE[*i].0;
+                            shortcut = action.hint(profile);
+                            (
+                                if self.ui.toolbar_pins & (1 << i) != 0 {
+                                    "Pinned".into()
+                                } else {
+                                    "Not pinned".into()
+                                },
+                                Some(PaletteIcon::Control(crate::ui::action_icon(action))),
+                            )
+                        }
                         Choice::Action(action) => {
                             shortcut = action.hint(profile);
                             (
@@ -761,7 +853,7 @@ impl Editor {
                             let icon = match kind {
                                 Builtin(tool) => crate::ui::action_icon(Action::Tool(*tool)),
                                 Local | Utc => Control::History,
-                                Csv => Control::Table,
+                                Csv | CsvRecords => Control::Table,
                                 Json | JsonRows => Control::Pairing,
                                 Markdown => Control::Document,
                                 Duplicates => Control::Copy,
@@ -978,7 +1070,7 @@ impl Editor {
                         Choice::Group(_, false) | Choice::Tab(_) => {
                             (String::new(), Some(PaletteIcon::Control(Control::Tabs)))
                         }
-                        Choice::History(_) | Choice::Timeline(_) => {
+                        Choice::History(..) | Choice::Timeline(_) => {
                             (String::new(), Some(PaletteIcon::Control(Control::History)))
                         }
                         Choice::Pair(..) => {
@@ -993,6 +1085,10 @@ impl Editor {
                     };
                     rows.push(Row {
                         sample: match choice {
+                            Choice::MaskedKey(_, _, line) => Some(Sample::Masked(*line)),
+                            Choice::Action(Action::ToggleToolbarPin(i)) => {
+                                Some(Sample::Tool(self.ui.toolbar_pins & (1 << i) != 0))
+                            }
                             Choice::Font(_, font) => Some(Sample::Font(*font)),
                             Choice::Action(Action::Theme(theme)) => {
                                 use crate::appearance::Palette;
@@ -1099,6 +1195,12 @@ impl Editor {
         let Some(choice) = self.palette.results.get(index).cloned() else {
             return;
         };
+        if let Choice::Action(Action::ToggleToolbarPin(slot)) = choice {
+            self.action(Action::ToggleToolbarPin(slot));
+            self.palette.position = index;
+            self.refresh_palette(false);
+            return;
+        }
         if let Choice::Filter(prefix) = choice {
             self.ui.palette_input.set_value(prefix);
             let _ = self.ui.palette_input.set_position(prefix.len() as i32);
@@ -1124,6 +1226,27 @@ impl Editor {
             self.pick_change(target);
             return;
         }
+        if let Choice::Scope(pick, _) = choice {
+            use crate::folder::scope::Pick;
+            if pick == Pick::Done {
+                self.close_palette();
+                if let Some(v) = self.folder_state.view.as_mut() {
+                    let _ = v.query.take_focus();
+                }
+            } else {
+                if matches!(
+                    pick,
+                    Pick::Types | Pick::Folders | Pick::Page(_) | Pick::Reset
+                ) {
+                    self.ui.palette_input.set_value("");
+                    self.palette.position = 0;
+                } else {
+                    self.palette.position = index;
+                }
+                self.pick_scope(Some(pick));
+            }
+            return;
+        }
         if let Choice::Timeline(path) = choice {
             self.open_batch(path);
             return;
@@ -1139,12 +1262,36 @@ impl Editor {
             self.choose_chord(action);
             return;
         }
+        if let Choice::MaskedKey(id, rev, row) = &choice {
+            let doc = self.document();
+            if doc.id != *id || doc.buffer.revision() != *rev {
+                self.close_palette();
+                self.ui.notice("Source changed. Inspect again.");
+                return;
+            }
+            let range = doc
+                .buffer
+                .line_range(doc.buffer.start_of_line(row.saturating_sub(1)));
+            let line = if range.len() <= 4096 {
+                doc.buffer.range(range)
+            } else {
+                "This line is too long to reveal here.".to_owned()
+            };
+            if !self.ui.masked_line(*row, &line) {
+                return;
+            }
+        }
         // Keep focus and the original return target during clipboard drill-down.
         if !matches!(choice, Choice::PasteTree(..) | Choice::PasteMenu(_)) {
             self.close_palette();
         }
         match choice {
-            Choice::Filter(_) | Choice::JsonField(_) => unreachable!(),
+            Choice::Scope(..) | Choice::Filter(_) | Choice::JsonField(_) => unreachable!(),
+            Choice::LogLine(id, rev, line) => self.goto_log_line(id, rev, line),
+            Choice::MaskedKey(id, revision, line) => {
+                self.action(Action::LocateIssue(id, revision, line))
+            }
+            Choice::InspectFile(path, choice) => self.inspect_file(path, choice),
             Choice::FindPaged(id, term) => self.find_whole_log(id, &term),
             Choice::PasteTree(input, path) => self.browse_clipboard(input, path),
             Choice::PasteMenu(input) => self.paste_menu(input),
@@ -1268,17 +1415,20 @@ impl Editor {
                     sender.send(Message::DiffPair(result));
                 });
             }
-            Choice::History(version) => {
+            Choice::History(list, at) => {
+                let version = list[at].clone();
                 if let Some(path) = self.document().path.clone() {
                     let id = self.document().id;
                     let sender = self.sender;
-                    let name = format!("Local · {} · {}", version.label, self.document().name);
+                    let name = format!("Local history · {}", self.document().name);
                     std::thread::spawn(move || {
                         sender.send(Message::HistoryText(
                             id,
                             path,
                             name,
                             crate::history::read(&version),
+                            list,
+                            at,
                         ))
                     });
                 }
@@ -1315,6 +1465,7 @@ impl Editor {
     pub(super) fn close_palette(&mut self) {
         if self.palette.mode != Mode::Closed {
             self.palette.generation.fetch_add(1, Ordering::Relaxed);
+            self.folder_state.inventory = None;
             self.palette.mode = Mode::Closed;
             self.palette.quick_queue = None;
             self.palette.quick_folder = None;
@@ -1541,18 +1692,31 @@ impl Editor {
             return;
         }
         if action == Action::SaveWorkspace {
-            let Some(selected) = self
-                .document()
-                .path
-                .clone()
-                .filter(|_| !self.document().private)
-            else {
-                self.ui.notice("Select a named file first.");
+            let selected_file = |id| {
+                self.documents
+                    .iter()
+                    .find(|d| d.id == id && !d.private)?
+                    .path
+                    .clone()
+            };
+            let (selected, comparison) = if let Some(view) = self
+                .pages
+                .get(&self.document().id)
+                .and_then(|p| p.comparison.as_ref())
+            {
+                let [left, right] = view.source().ids;
+                (selected_file(right), selected_file(left))
+            } else {
+                (selected_file(self.document().id), None)
+            };
+            let Some(selected) = selected else {
+                self.ui
+                    .notice("Select a named file or compare two saved files first.");
                 return;
             };
             let Some(name) = self.ui.prompt(
                 "Save Workspace",
-                "Name for these file tabs and cursor positions",
+                "Save file tabs, positions, layout and the active comparison",
                 "",
                 "Save",
             ) else {
@@ -1596,7 +1760,31 @@ impl Editor {
                     .path
                     .clone()
             });
+            let find = if self.ui.find_open()
+                && !self.document().private
+                && !self.documents.iter().any(|d| d.private)
+            {
+                let query = self.ui.find.value();
+                (!query.is_empty() && query.len() <= 512 && self.ui.confirm_change(
+                    "Include the current Find text?",
+                    "This stores the search as plain text in your local workspace. Skip it for sensitive searches.",
+                    "Include",false)).then_some(query)
+            } else {
+                None
+            };
+            let layout = crate::session::WorkspaceLayout {
+                explorer: self.ui.project_open(),
+                inspector: self.ui.inspector_open(),
+                compact: self.preferences.compact.get(),
+                minimap: self.preferences.minimap.get(),
+                quick_actions: self.ui.quick_actions,
+                pins: self.ui.toolbar_pins,
+                order: self.ui.toolbar_order.clone(),
+                comparison,
+                find,
+            };
             self.groups.push(crate::session::Workspace {
+                layout: Some(layout),
                 name: name.into(),
                 paths,
                 selected,
@@ -1667,6 +1855,11 @@ impl Editor {
         self.finish_workspace();
     }
 
+    pub(super) fn restore_query(&mut self, query: &str) {
+        self.show_find(false);
+        self.ui.find.set_value(query);
+        self.refresh_find(true);
+    }
     pub(super) fn finish_workspace(&mut self) {
         let Some(group) = self.restoring.as_ref() else {
             return;
@@ -1684,7 +1877,7 @@ impl Editor {
             if let Some(doc) = self
                 .documents
                 .iter_mut()
-                .find(|doc| doc.path.as_ref() == Some(path))
+                .find(|doc| !doc.private && doc.path.as_ref() == Some(path))
             {
                 found += 1;
                 if !doc.dirty() {
@@ -1695,18 +1888,58 @@ impl Editor {
         if let Some(index) = self
             .documents
             .iter()
-            .position(|doc| doc.path.as_ref() == Some(&group.selected))
+            .position(|doc| !doc.private && doc.path.as_ref() == Some(&group.selected))
         {
             let cursor = self.documents[index].cursor;
             self.activate(index);
             if self.document().large.is_none() && !self.document().dirty() {
                 self.move_cursor(cursor)
             }
+            if let Some(layout) = group.layout {
+                if self.ui.writing.get() {
+                    self.toggle_writing();
+                }
+                if self.ui.find_open() {
+                    self.dismiss_find();
+                }
+                self.ui.quick_actions = layout.quick_actions;
+                self.ui.toolbar_pins = layout.pins;
+                self.ui.restore_tools(&layout.order);
+                self.ui
+                    .set_project_open(layout.explorer && self.root.is_some());
+                self.ui
+                    .set_inspector_open(layout.inspector && self.document().large.is_none());
+                if self.preferences.minimap.get() != layout.minimap {
+                    self.action(Action::ToggleMinimap);
+                }
+                self.action(Action::Density(layout.compact));
+                let find = layout
+                    .find
+                    .filter(|s| !s.is_empty() && s.len() <= 512 && !s.contains('\0'));
+                if let Some(left) = layout.comparison.and_then(|path| {
+                    self.documents
+                        .iter()
+                        .find(|d| {
+                            !d.private
+                                && d.path.as_ref() == Some(&path)
+                                && d.id != self.document().id
+                        })
+                        .map(|d| d.id)
+                }) {
+                    let pair = [left, self.document().id];
+                    self.compare_document(left);
+                    if let Some(find) = find {
+                        self.comparisons.restore_find(pair, find);
+                    }
+                } else if let Some(find) = find {
+                    self.restore_query(&find);
+                }
+            }
             if let Some(path) = group.split
                 && let Some(other) = self
                     .documents
                     .iter()
-                    .position(|doc| doc.path.as_ref() == Some(&path))
+                    .position(|doc| !doc.private && doc.path.as_ref() == Some(&path))
                 && other != index
             {
                 self.ui.set_split(true);
@@ -1854,11 +2087,26 @@ impl Editor {
     }
 
     pub(super) fn history_picker(&mut self, versions: Vec<crate::history::Version>) {
+        let versions = Arc::new(versions);
         let items = versions
-            .into_iter()
-            .map(|v| (v.label.clone(), Choice::History(v)))
+            .iter()
+            .enumerate()
+            .map(|(at, v)| (v.label.clone(), Choice::History(versions.clone(), at)))
             .collect();
-        self.choices("Local History · Compare with current file", items);
+        let file = self
+            .document()
+            .path
+            .as_deref()
+            .and_then(|p| {
+                p.parent()
+                    .and_then(|folder| folder.file_name())
+                    .zip(p.file_name())
+            })
+            .map(|(folder, name)| {
+                format!("{} / {}", folder.to_string_lossy(), name.to_string_lossy())
+            })
+            .unwrap_or_else(|| self.document().name.clone());
+        self.choices(&format!("Local History · {file}"), items);
     }
 
     pub(super) fn choose_compare_source(&mut self) {
@@ -1940,6 +2188,11 @@ impl Editor {
         self.choices("Editor Font", items);
     }
 
+    pub(super) fn refresh_scope(&mut self, title: &str, rows: Vec<(String, Choice)>) {
+        self.palette.items = rows;
+        self.ui.palette_caption(title);
+        self.refresh_palette(false);
+    }
     pub(super) fn choices(&mut self, title: &str, entries: Vec<(String, Choice)>) {
         self.palette.mode = Mode::Choices;
         self.palette.items = entries;
@@ -2001,6 +2254,79 @@ impl Editor {
         );
     }
 
+    pub(super) fn remember_language(&mut self) {
+        let d = self.document();
+        let Some((path, root)) = d
+            .path
+            .as_ref()
+            .zip(self.root.as_ref())
+            .filter(|(p, root)| !d.private && p.starts_with(root) && d.large.is_none())
+        else {
+            self.ui
+                .notice("Open a file inside the active project first.");
+            return;
+        };
+        let Some(ext) = path
+            .extension()
+            .and_then(|v| v.to_str())
+            .filter(|v| !v.is_empty())
+        else {
+            self.ui.notice("Choose a file with an extension.");
+            return;
+        };
+        let existing = self
+            .language_rules
+            .iter()
+            .position(|rule| &rule.root == root && rule.extension.eq_ignore_ascii_case(ext));
+        let language = d.language().to_owned();
+        let clear = existing.is_some_and(|i| self.language_rules[i].language == language);
+        if !clear && existing.is_none() && self.language_rules.len() >= 128 {
+            self.ui
+                .notice("Reset another extension first · 128 saved rules.");
+            return;
+        }
+        let title = if clear {
+            format!("Reset *.{ext} to automatic detection?")
+        } else {
+            format!("Use {language} for *.{ext}?")
+        };
+        if !self.ui.confirm_change(
+            &title,
+            &format!(
+                "Applies inside {} and its subfolders. Individual tab overrides take precedence.",
+                root.display()
+            ),
+            if clear { "Reset" } else { "Remember" },
+            false,
+        ) {
+            return;
+        }
+        let rule = crate::languages::ProjectRule {
+            root: root.clone(),
+            extension: ext.to_ascii_lowercase(),
+            language,
+        };
+        if let Some(index) = existing {
+            self.language_rules.remove(index);
+        }
+        if !clear {
+            self.language_rules.push(rule);
+        }
+        self.documents[self.active].language = None;
+        for doc in &mut self.documents {
+            doc.project_language = doc
+                .path
+                .as_deref()
+                .filter(|_| !doc.private)
+                .and_then(|p| crate::languages::mapped(&self.language_rules, p));
+        }
+        self.ui.bind_input(self.document());
+        self.syntax_base = None;
+        self.paint_editor();
+        self.highlight_visible_tab();
+        self.update_status();
+        self.schedule_checkpoint();
+    }
     pub(super) fn choose_language(&mut self) {
         let mut languages = vec![("Automatic".into(), Choice::Language(None))];
         languages.extend(

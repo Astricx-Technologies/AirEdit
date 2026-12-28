@@ -27,6 +27,7 @@ pub struct Hover {
     origin: f32,
     target: f32,
     ticking: bool,
+    duration: f32,
 }
 
 impl Hover {
@@ -36,12 +37,14 @@ impl Hover {
             origin: 0.,
             target: 0.,
             ticking: false,
+            duration: HOVER_SECONDS,
         }
     }
 
     pub fn at(enabled: bool) -> Self {
         let value = f32::from(u8::from(enabled));
         Self {
+            duration: 0.225,
             origin: value,
             target: value,
             ..Self::new()
@@ -49,7 +52,7 @@ impl Hover {
     }
 
     pub fn value(self) -> f32 {
-        let progress = (self.start.elapsed().as_secs_f32() / HOVER_SECONDS).min(1.);
+        let progress = (self.start.elapsed().as_secs_f32() / self.duration).min(1.);
         self.origin + (self.target - self.origin) * spring(progress)
     }
 
@@ -65,6 +68,7 @@ impl Hover {
             origin: if reduced { target } else { previous.value() },
             target,
             ticking: previous.ticking || !reduced,
+            duration: previous.duration,
         });
         crate::appearance::redraw_region(widget, 0);
         if reduced || previous.ticking {
@@ -78,7 +82,7 @@ impl Hover {
             }
             crate::appearance::redraw_region(&widget, 0);
             let mut animation = state.get();
-            if animation.start.elapsed().as_secs_f32() < HOVER_SECONDS
+            if animation.start.elapsed().as_secs_f32() < animation.duration
                 && animation.origin != animation.target
             {
                 app::repeat_timeout3(FRAME, handle);
@@ -130,15 +134,58 @@ impl Slide {
         let Some((start, origin, destination)) = self.transition else {
             return false;
         };
-        let duration = 0.17 * (origin - destination).abs().sqrt().max(0.25);
+        let duration = 0.235 * (origin - destination).abs().sqrt().max(0.25);
         let progress = (start.elapsed().as_secs_f32() / duration).min(1.0);
-        self.fraction = origin + (destination - origin) * (1.0 - (1.0 - progress).powi(3));
+        self.fraction = origin + (destination - origin) * spring(progress);
         if progress >= 1.0 || reduced() {
             self.fraction = destination;
             self.transition = None;
             return false;
         }
         true
+    }
+}
+
+/// A short, on-demand response that never changes layout or hit testing.
+/// A rapid sequence of interactions reuses the same timer and widget.
+#[derive(Clone, Default)]
+pub(crate) struct Feedback(Rc<Cell<Option<Instant>>>);
+
+impl Feedback {
+    const SECONDS: f32 = 0.145;
+
+    pub(crate) fn progress(&self) -> f32 {
+        self.0.get().map_or(1., |start| {
+            spring(start.elapsed().as_secs_f32() / Self::SECONDS)
+        })
+    }
+
+    pub(crate) fn play<W: WidgetExt + Clone + 'static>(
+        &self,
+        widget: &W,
+        mut invalidate: impl FnMut(&mut W) + 'static,
+    ) {
+        if reduced() || !widget.visible_r() || self.0.replace(Some(Instant::now())).is_some() {
+            return;
+        }
+        let mut widget = widget.clone();
+        let state = self.0.clone();
+        app::add_timeout3(FRAME, move |timer| {
+            if widget.was_deleted() || !widget.visible_r() {
+                state.set(None);
+                return;
+            }
+            if !reduced()
+                && state
+                    .get()
+                    .is_some_and(|t| t.elapsed().as_secs_f32() < Self::SECONDS)
+            {
+                app::repeat_timeout3(FRAME, timer);
+            } else {
+                state.set(None);
+            }
+            invalidate(&mut widget);
+        });
     }
 }
 

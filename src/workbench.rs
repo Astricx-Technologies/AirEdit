@@ -19,6 +19,8 @@ use fltk::{
 };
 use std::{cell::RefCell, rc::Rc};
 
+pub(crate) mod lens;
+mod preview;
 mod reading;
 pub use reading::{LiveLog, LogResult, Utility};
 mod compare;
@@ -65,6 +67,11 @@ impl Page {
 
     pub fn place(&mut self, x: i32, y: i32, w: i32, h: i32) {
         self.group.resize(x, y, w, h);
+        let h = if let Some(view) = &mut self.comparison {
+            view.place_history(x, y, w, h)
+        } else {
+            h
+        };
         (self.layout)(x, y, w, h);
         if let Some(view) = self.hex.as_mut() {
             view.place(x, y, w, h);
@@ -261,7 +268,7 @@ pub struct Line {
 }
 
 /// Keep spoken row names short even for a large CSV field or a log line.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 fn spoken_excerpt(value: &str) -> String {
     use unicode_segmentation::UnicodeSegmentation;
     if value.is_empty() {
@@ -314,6 +321,7 @@ fn draw_diff_line(
     (x, y, w, h): (i32, i32, i32, i32),
     p: crate::appearance::Palette,
     unified_gutter: Option<i32>,
+    one_sided: Option<bool>,
     offset: i32,
     size: i32,
 ) {
@@ -321,8 +329,9 @@ fn draw_diff_line(
     let (sign_color, surface) = match mark {
         Mark::Normal => (p.ink, p.paper),
         Mark::Header => (p.ink, p.highlight),
-        Mark::Added => compare::change_colors(p, true),
-        Mark::Removed => compare::change_colors(p, false),
+        Mark::Added | Mark::Removed => {
+            compare::change_colors(p, one_sided.unwrap_or(matches!(mark, Mark::Added)))
+        }
     };
     d::push_clip(x, y, w, h);
     d::set_draw_color(surface);

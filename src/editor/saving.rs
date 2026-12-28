@@ -356,7 +356,9 @@ impl Editor {
                 });
             if let Err(error) = start {
                 self.saves.remove(&id);
-                self.error("Could not start file save", error);
+                if !self.batch.fail(id, &error.to_string()) {
+                    self.error("Could not start file save", error);
+                }
                 continue;
             }
             job.tx = Some(tx);
@@ -385,6 +387,20 @@ impl Editor {
     }
 
     pub(super) fn finish_stream_save(&mut self, id: u64, result: io::Result<Written>) {
+        let succeeded = result.is_ok();
+        let batch = self.batch.contains(id);
+        self.complete_write(id, result);
+        if batch && !self.saves.contains_key(&id) {
+            if succeeded {
+                let newer = self
+                    .tab_index(id)
+                    .is_some_and(|i| self.documents[i].dirty());
+                self.batch.success(id, newer);
+            }
+            self.finish_batch();
+        }
+    }
+    fn complete_write(&mut self, id: u64, result: io::Result<Written>) {
         let Some(job) = self.saves.remove(&id) else {
             return;
         };
@@ -401,6 +417,9 @@ impl Editor {
         let written = match result {
             Ok(written) => written,
             Err(error) => {
+                if self.batch.fail(id, &error.to_string()) {
+                    return;
+                }
                 if target.kind == Kind::Note {
                     self.note_failures.insert(id);
                     self.ui

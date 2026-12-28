@@ -91,6 +91,16 @@ impl CompareView {
                 crate::motion::offset(pane),
             )
         });
+        if let Some(TransferPart::HistoryLine(row)) = mark {
+            let span = model
+                .cursor
+                .get()
+                .and_then(|i| data.alignment.hunks.get(i))
+                .ok_or("Select a changed line.")?;
+            if !(0..2).all(|i| area[i].contains(&(span[i].start + row))) {
+                return Err("Bring both lines into view first.");
+            }
+        }
         let shifts = |spans: [Range<usize>; 2]| {
             let fields = [0, 1].map(|i| Columns::measure(&model.editors[i], &spans[i]));
             [0, 1].map(|i| fields[i].pan(&model.editors[i], &fields[1 - i]))

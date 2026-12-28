@@ -72,7 +72,7 @@ impl Run {
                         .buffer
                         .replace(0..6, if i % 2 == 0 { "draft!" } else { "draft?" });
                 }
-                editor.refresh_comparison(id);
+                editor.handle(Message::Rescan(id));
                 let view = editor.pages[&id].comparison.as_ref().unwrap();
                 if !editor.comparisons.copying() || !view.pending || view.edit(0).is_some() {
                     return Err("A stale difference was actionable during copy".into());
@@ -126,7 +126,23 @@ impl Run {
                 drop(source);
                 editor.action(Action::Undo);
             }
+            8 => {
+                let revisions = source.revisions;
+                drop(source);
+                editor.handle(Message::Rescan(id));
+                editor.handle(Message::Rescan(id));
+                let view = editor.pages[&id].comparison.as_ref().unwrap();
+                if !view.pending || !view.rescanning || view.current() != revisions {
+                    return Err("Rescan did not recheck the current live inputs".into());
+                }
+            }
             _ => {
+                if view.rescanning || view.scan_result() != "Rescan complete · 1 difference" {
+                    return Err("Rescan did not confirm the remaining difference".into());
+                }
+                eprintln!(
+                    "PASS manual rescan coalesced on unchanged revisions and rechecked live edits"
+                );
                 if source.before.slice(0..6) != "newest"
                     || source.after.slice(0..6) != CITY
                     || source.original != "Revised.txt"

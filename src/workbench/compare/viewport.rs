@@ -54,8 +54,8 @@ impl Alignment {
 
 impl Model {
     // A mode change should neither edit the documents nor move their carets.
-    // Apply each vertical offset before the first paint. Leave horizontal
-    // scrolling independent, including if only one file has long lines.
+    // Apply each vertical offset before the first paint, retaining the
+    // last horizontal view until the next horizontal gesture.
     pub(super) fn restore_source_rows(&mut self) {
         let data = self.data.borrow();
         if data.source.keyed.is_some() || !self.inputs_current() {
@@ -99,6 +99,59 @@ impl Model {
             self.gap.set(Some(next));
         }
         self.transfer.redraw();
+    }
+
+    pub(super) fn horizontal_driver(&self, side: usize) -> usize {
+        let limits = self.editors.each_ref().map(|editor| {
+            appearance::text_scrollbars(editor)
+                .filter(|[h, _]| h.visible())
+                .map_or(0., |[h, _]| h.maximum())
+        });
+        if limits[1 - side] > limits[side] {
+            1 - side
+        } else {
+            side
+        }
+    }
+
+    fn column(editor: &TextEditor) -> i32 {
+        appearance::text_scrollbars(editor)
+            .filter(|[bar, _]| bar.visible())
+            .map_or(0, |[bar, _]| bar.value() as i32)
+    }
+
+    // Compare pixel offsets, never ratios. A shorter line may reach its
+    // limit first. Remember that clamped value so it cannot pull back the
+    // longer file on the next tick. Never move either caret or take focus.
+    pub(super) fn follow_column(&mut self, side: usize) {
+        let mut columns = self.editors.each_ref().map(Self::column);
+        let other = &mut self.editors[1 - side];
+        if let Some([mut bar, _]) = appearance::text_scrollbars(other)
+            && bar.visible()
+        {
+            let x = f64::from(columns[side]).clamp(bar.minimum(), bar.maximum());
+            if x != bar.value() {
+                let top = Self::top(other);
+                let inset = crate::motion::offset(other);
+                bar.set_value(x);
+                crate::motion::scroll_at(other, top, x as i32, inset);
+                columns[1 - side] = x as i32;
+            }
+        }
+        self.columns.set(Some(columns));
+    }
+
+    // Native scrollbar drags bypass the editor wheel handler. When both
+    // offsets changed, navigation has positioned the panes deliberately.
+    pub(super) fn sync_columns(&mut self) {
+        let columns = self.editors.each_ref().map(Self::column);
+        if let Some(last) = self.columns.replace(Some(columns)) {
+            match (columns[0] != last[0], columns[1] != last[1]) {
+                (true, false) => self.follow_column(0),
+                (false, true) => self.follow_column(1),
+                _ => {}
+            }
+        }
     }
 
     pub(super) fn top(editor: &TextEditor) -> i32 {

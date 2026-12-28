@@ -83,6 +83,10 @@ impl Editor {
                 "Data tools",
                 vec![
                     (
+                        "Data Lens · Preview selection or document".into(),
+                        Choice::Action(Action::DataLens),
+                    ),
+                    (
                         "Edit CSV or TSV as Table".into(),
                         Choice::Action(Action::Table),
                     ),

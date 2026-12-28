@@ -163,7 +163,7 @@ impl Run {
                 let delta = left.w() - right.w();
                 let gap = right.x() - left.x() - left.w();
                 if !left.has_focus()
-                    || gap != if compare { 44 } else { 7 }
+                    || gap != if compare { 56 } else { 7 }
                     || left.w().min(right.w()) < 200
                 {
                     return Err(format!(

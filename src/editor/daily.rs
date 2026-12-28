@@ -173,3 +173,97 @@ impl Editor {
         }
     }
 }
+
+// Count selected graphemes incrementally. Defer the last cluster at a chunk
+// boundary so an emoji sequence or combining mark is never counted twice.
+#[derive(Default)]
+pub(super) struct Selected {
+    key: (u64, u64),
+    pub range: Option<std::ops::Range<i32>>,
+    pub pending: bool,
+    next: i32,
+    chars: usize,
+    lines: usize,
+}
+impl Selected {
+    pub fn start(
+        &mut self,
+        id: u64,
+        buffer: &Buffer,
+        range: Option<std::ops::Range<i32>>,
+        sender: fltk::app::Sender<Message>,
+    ) -> Option<String> {
+        let key = (id, buffer.revision());
+        if self.range != range || self.key != key {
+            self.key = key;
+            self.range = range;
+            let span = self.range.as_ref()?;
+            self.next = span.start;
+            self.chars = 0;
+            self.lines = 0;
+            if span.len() <= 16_384 {
+                self.consume(buffer);
+            } else {
+                self.schedule(sender, 0.08);
+            }
+        }
+        let span = self.range.as_ref()?;
+        if span.is_empty() {
+            return None;
+        }
+        Some(if self.next < span.end {
+            "counting…".into()
+        } else {
+            format!(
+                "{} {} · {} {}",
+                self.chars,
+                if self.chars == 1 { "char" } else { "chars" },
+                self.lines,
+                if self.lines == 1 { "line" } else { "lines" }
+            )
+        })
+    }
+    fn schedule(&mut self, sender: fltk::app::Sender<Message>, delay: f64) {
+        if !self.pending {
+            self.pending = true;
+            app::add_timeout3(delay, move |_| sender.send(Message::MeasureSelection));
+        }
+    }
+    pub fn advance(
+        &mut self,
+        id: u64,
+        buffer: std::rc::Rc<Buffer>,
+        sender: fltk::app::Sender<Message>,
+    ) -> bool {
+        if self.range.as_ref().is_none_or(|r| self.next >= r.end)
+            || (id, buffer.revision()) != self.key
+        {
+            return false;
+        }
+        if self.consume(&buffer) {
+            return true;
+        }
+        self.schedule(sender, 0.001);
+        false
+    }
+    fn consume(&mut self, buffer: &Buffer) -> bool {
+        let end = self.range.as_ref().unwrap().end;
+        let stop = buffer.align((self.next + 65536).min(end));
+        let text = buffer.range(self.next..stop);
+        let done = stop == end;
+        let take = if done {
+            text.len()
+        } else {
+            text.grapheme_indices(true)
+                .next_back()
+                .map(|(i, _)| i)
+                .unwrap_or(0)
+        };
+        let part = &text[..if take == 0 { text.len() } else { take }];
+        self.chars += part.graphemes(true).count();
+        self.lines += memchr::memchr_iter(b'\n', part.as_bytes()).count()
+            + usize::from(done && !part.ends_with('\n'));
+        self.next += part.len() as i32;
+        done
+    }
+}

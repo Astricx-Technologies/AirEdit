@@ -3,6 +3,23 @@ use crate::session::Theme;
 use fltk::{enums::Color, image::SvgImage, prelude::ImageExt};
 use std::{borrow::Cow, cell::RefCell, collections::HashMap};
 
+#[cfg(all(windows, indexed_binding))]
+pub(crate) fn window_icons(window: &fltk::window::Window, previous: u32) -> u32 {
+    use fltk::prelude::*;
+    use std::ffi::c_void;
+    unsafe extern "C" {
+        fn airedit_window_icons(window: *mut c_void, hwnd: *mut c_void, previous: u32) -> u32;
+    }
+    let handle = if window.shown() {
+        window.raw_handle()
+    } else {
+        std::ptr::null_mut()
+    };
+    // SAFETY: Both handles refer to the live UI-thread window. FLTK copies
+    // the icon resources synchronously and the binding retains no pointers.
+    unsafe { airedit_window_icons(window.as_widget_ptr().cast(), handle, previous) }
+}
+
 macro_rules! controls {
     ($($control:ident),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -50,6 +67,8 @@ controls! {
     Case,
     Regex,
     Checkbox,
+    CheckedBox,
+    EmptyBox,
     Unsaved,
     Pin,
     Palette,
@@ -165,6 +184,8 @@ impl Control {
             },
             Self::Case => hugeicon!("CaseSensitive"),
             Self::Regex => hugeicon!("Asterisk"),
+            Self::CheckedBox => hugeicon!("CheckmarkSquare01"),
+            Self::EmptyBox => hugeicon!("Square"),
             Self::Checkbox if active => hugeicon!("CheckmarkSquare01"),
             Self::Checkbox => hugeicon!("Square"),
             Self::Unsaved => hugeicon!("CircleSmall"),

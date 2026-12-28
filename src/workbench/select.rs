@@ -27,7 +27,7 @@ pub(super) fn style_with_icon(
         d::set_draw_color(p.paper);
         d::draw_rectf(x, y, w, h);
         let focused = drawn.get() || appearance::focused(control);
-        let hovered = app::event_inside_widget(control) && control.active();
+        let hovered = appearance::hovered(control) && control.active();
         d::set_draw_color(if focused || hovered {
             p.paper
         } else {
@@ -66,9 +66,11 @@ pub(super) fn style_with_icon(
                     inset += 22;
                 }
             }
+            let width = (w - 23 - inset).max(1);
+            d::set_font(Font::Helvetica, 13);
             text(
-                &value.replace("\\/", "/"),
-                (x + inset, y, w - 23 - inset, h),
+                &crate::ui::title_prefix(&value.replace("\\/", "/"), width),
+                (x + inset, y, width, h),
                 Font::Helvetica,
                 13,
                 if control.active() { p.ink } else { p.muted },
@@ -112,7 +114,7 @@ pub(super) fn style_with_icon(
 
 fn show(control: &mut Choice, colors: &Colors, open: Rc<Cell<bool>>, icons: Icons) {
     use crate::ui::popup::{self, Anchor, Item};
-    let Some(owner) = control.window() else {
+    let Some(anchor) = Anchor::for_widget(control) else {
         return;
     };
     let labels: Vec<_> = (0..control.size())
@@ -138,28 +140,17 @@ fn show(control: &mut Choice, colors: &Colors, open: Rc<Cell<bool>>, icons: Icon
     let mut selector = control.clone();
     open.set(true);
     control.redraw();
-    popup::show(
-        Anchor::Control(
-            owner.x() + control.x(),
-            owner.y() + control.y(),
-            control.w(),
-            control.h(),
-        ),
-        entries,
-        selected,
-        colors,
-        move |index| {
-            open.set(false);
-            if selector.was_deleted() {
-                return;
-            }
-            selector.redraw();
-            if let Some((id, _)) = labels.get(index) {
-                selector.set_value(*id);
-                selector.do_callback();
-            }
-        },
-    );
+    popup::show_focused(anchor, entries, selected, selected, colors, move |index| {
+        open.set(false);
+        if selector.was_deleted() {
+            return;
+        }
+        selector.redraw();
+        if let Some((id, _)) = index.and_then(|i| labels.get(i)) {
+            selector.set_value(*id);
+            selector.do_callback();
+        }
+    });
 }
 
 pub(super) fn preview(control: &mut Choice, colors: &Colors, icons: Icons) {

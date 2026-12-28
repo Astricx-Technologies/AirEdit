@@ -6,6 +6,7 @@ pub(crate) use groups::{BulkLines, MAX_RUNS, SKIP_GAP};
 mod lines;
 mod read;
 mod saving;
+mod word;
 use fltk::{
     prelude::{DisplayExt, WidgetExt},
     text::{StyleTableEntryExt, TextEditor},
@@ -108,6 +109,7 @@ pub struct Buffer {
     native: NonNull<Fl_Text_Buffer>,
     state: Box<EditState>,
     indent: Cell<crate::indent::Indent>,
+    picked: Cell<Option<(u64, i32, i32)>>,
 }
 
 impl Buffer {
@@ -145,6 +147,7 @@ impl Buffer {
         let buffer = Self {
             native,
             indent: Cell::new(indent),
+            picked: Cell::default(),
             state: Box::new(EditState {
                 reflow: Cell::default(),
                 native,
@@ -813,7 +816,7 @@ impl Buffer {
         decorate: impl FnOnce(usize, &str, &mut [u8]),
     ) {
         if self.len() <= crate::syntax::MAX_STYLED_BYTES as i32
-            || language.name == "Plain Text"
+            || (language.name == "Plain Text" && self.picked.get().is_none())
             || !self.attached_to(editor)
         {
             return;
@@ -826,13 +829,22 @@ impl Buffer {
         }
         // Short lookback for multi-line comments. No full-file scans or retained text.
         let from = self.align((first - crate::syntax::viewport::LOOKBACK as i32).max(0));
-        let text = self.range(from..end);
+        // Include context at both edges to preserve whole-word boundaries
+        // when a match straddles a soft wrap just outside the viewport.
+        let through = if self.picked.get().is_some() {
+            self.align((end + word::MAX_WORD + 4).min(self.len()))
+        } else {
+            end
+        };
+        let text = self.range(from..through);
         let skip = (first - from) as usize;
-        if text.len() != (end - from) as usize || !text.is_char_boundary(skip) {
+        if text.len() != (through - from) as usize || !text.is_char_boundary(skip) {
             return;
         }
         let mut bytes = crate::syntax::viewport::colors(&text, language);
-        decorate(first as usize, &text[skip..], &mut bytes[skip..]);
+        self.mark_word_in(from, &text, &mut bytes);
+        bytes.truncate((end - from) as usize);
+        decorate(first as usize, &text[skip..bytes.len()], &mut bytes[skip..]);
         bytes.push(0);
         // SAFETY: Synchronous draw with exactly one style per visible byte.
         // Native code rechecks bounds and copies the styles before returning.

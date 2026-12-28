@@ -932,8 +932,8 @@ impl Run {
         }
         if independent {
             let warning = editor.ui.qa_notice();
-            if !warning.to_lowercase().contains("recovery") {
-                return Err("No independent window warning on first edit".into());
+            if editor.secondary_store.is_none() || !editor.checkpoint() {
+                return Err("No independent checkpoint for first edit".into());
             }
             editor.action(super::Action::Private);
             if !editor.document().private || editor.ui.qa_notice() != crate::ui::PRIVATE_NOTICE {
@@ -941,9 +941,7 @@ impl Run {
             }
             editor.activate(0);
             if editor.ui.qa_notice() != warning || editor.document().buffer.text() != "AirEdit" {
-                return Err(
-                    "Returning from a private tab lost the recovery warning or first edit".into(),
-                );
+                return Err("Returning from a private tab lost the status or first edit".into());
             }
             editor.ui.notice(crate::updates::CHECKING);
             if editor.ui.qa_notice() != crate::updates::CHECKING {
@@ -951,9 +949,9 @@ impl Run {
             }
             editor.ui.clear_checking_notice();
             if editor.ui.qa_notice() != warning {
-                return Err("Clearing a temporary notice lost the recovery warning".into());
+                return Err("Clearing a temporary notice lost the window status".into());
             }
-            eprintln!("PASS recovery warning survives private tab and temporary status");
+            eprintln!("PASS independent checkpoint, private tab and temporary status");
         }
         // Write both images after the timer, in the disposable profile.
         native::save_bitmap(&frame, &self.root.join("state/initial.png"))?;

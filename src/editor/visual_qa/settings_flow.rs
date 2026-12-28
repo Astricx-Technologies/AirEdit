@@ -434,7 +434,7 @@ impl Run {
             }
             1..=3 => {
                 let id = editor.document().id;
-                let grid = editor.grids.get(&id).ok_or("Expected a table tab")?;
+                let grid = editor.grids.get_mut(&id).ok_or("Expected a table tab")?;
                 if grid.revision.is_none() {
                     return Ok(false);
                 }
@@ -465,6 +465,16 @@ impl Run {
                     return Err(format!("Wrong value after step {}", self.review_step));
                 }
                 if self.review_step == 1 {
+                    use crate::workbench::grid::View;
+                    let width = table.row_header_width();
+                    grid.view(id, View::Freeze, String::new(), editor.sender)?;
+                    if table.row_header_width() <= width {
+                        return Err("Frozen column did not reserve space".into());
+                    }
+                    grid.view(id, View::Freeze, String::new(), editor.sender)?;
+                    if table.row_header_width() != width {
+                        return Err("Unfreezing changed the source row number width".into());
+                    }
                     editor.edit_cell(id, row, 1, Some("101.990".into()));
                     if editor.grids[&id].selected_text()? != "101.990" {
                         return Err("Edit did not take".into());

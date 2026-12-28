@@ -1,6 +1,7 @@
 #[path = "folder_edits.rs"]
 mod edits;
 pub use edits::Sheet;
+pub mod scope;
 pub mod timeline;
 use std::path::Path;
 
@@ -11,7 +12,7 @@ use crate::{
 use ignore::{WalkBuilder, overrides::OverrideBuilder};
 use regex::Regex;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     io,
     path::PathBuf,
@@ -78,7 +79,7 @@ impl Sample {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct FilePreview {
     #[serde(skip)]
-    omitted: Vec<usize>,
+    omitted: Vec<(usize, Option<usize>)>,
     pub path: PathBuf,
     pub matches: usize,
     #[serde(skip)]
@@ -92,6 +93,10 @@ pub struct FilePreview {
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Preview {
+    #[serde(skip)]
+    pub live: HashMap<usize, (u64, u64)>,
+    #[serde(skip)]
+    pub omissions: Vec<String>,
     pub files: Vec<FilePreview>,
     pub skipped: usize,
     pub limited: bool,
@@ -128,6 +133,47 @@ pub struct Applied {
     pub updates: Vec<Rebase>,
 }
 
+#[derive(Default)]
+pub struct Scope {
+    pub filters: scope::Selection,
+    pub exclude: String,
+    pub shallow: bool,
+    pub individual: bool,
+    pub live: HashMap<PathBuf, (u64, u64, String, Format)>,
+}
+
+impl Preview {
+    // Called on the sheet worker. Live hits contain transient edits and must
+    // never enter a write request or a persisted review.
+    pub fn saved_only(self: std::sync::Arc<Self>) -> std::sync::Arc<Self> {
+        if self.live.is_empty() {
+            return self;
+        }
+        std::sync::Arc::new(Self {
+            files: self
+                .files
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !self.live.contains_key(i))
+                .map(|(_, f)| f.clone())
+                .collect(),
+            limited: self.limited,
+            skipped: self.skipped + self.live.len(),
+            ..Default::default()
+        })
+    }
+    fn skip(&mut self, path: &Path, reason: &str) {
+        self.skipped += 1;
+        if self.omissions.len() < 500 {
+            self.omissions.push(format!(
+                "{}  ·  {}",
+                path.display().to_string().replace(char::is_control, "�"),
+                reason
+            ));
+        }
+    }
+}
+
 pub fn preview(
     request: &Request,
     dirty: &HashSet<PathBuf>,
@@ -142,31 +188,21 @@ pub fn preview_steps(
     cancel: &AtomicBool,
     steps: &[crate::recipe::Step],
 ) -> io::Result<Preview> {
-    scan(request, dirty, cancel, steps, false)
+    scan(request, dirty, cancel, steps, false, Scope::default())
 }
 
+#[cfg(test)]
 pub fn find(
     request: &Request,
     dirty: &HashSet<PathBuf>,
     cancel: &AtomicBool,
 ) -> io::Result<Preview> {
-    scan(request, dirty, cancel, &[], true)
+    scan(request, dirty, cancel, &[], true, Scope::default())
 }
 
-fn scan(
-    request: &Request,
-    dirty: &HashSet<PathBuf>,
-    cancel: &AtomicBool,
-    steps: &[crate::recipe::Step],
-    find_only: bool,
-) -> io::Result<Preview> {
-    let mut extra_rows = EXTRA_ROWS;
-    let mut retained = 0;
-    let regex = compile(request)?;
-    let root = request.root.canonicalize()?;
-    let mut overrides = OverrideBuilder::new(&root);
-    for glob in request
-        .include
+fn walker(root: &Path, include: &str, exclude: &str, shallow: bool) -> io::Result<ignore::Walk> {
+    let mut overrides = OverrideBuilder::new(root);
+    for glob in include
         .split(',')
         .map(str::trim)
         .filter(|glob| !glob.is_empty())
@@ -175,7 +211,13 @@ fn scan(
             .add(glob)
             .map_err(|error| files::invalid(&error.to_string()))?;
     }
-    let mut walk = WalkBuilder::new(&root)
+    for pattern in exclude.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        overrides
+            .add(&format!("!{pattern}"))
+            .map_err(|e| files::invalid(&e.to_string()))?;
+    }
+    Ok(WalkBuilder::new(root)
+        .max_depth(shallow.then_some(1))
         .follow_links(false)
         .require_git(false)
         .overrides(
@@ -183,7 +225,21 @@ fn scan(
                 .build()
                 .map_err(|error| files::invalid(&error.to_string()))?,
         )
-        .build();
+        .build())
+}
+pub fn scan(
+    request: &Request,
+    dirty: &HashSet<PathBuf>,
+    cancel: &AtomicBool,
+    steps: &[crate::recipe::Step],
+    find_only: bool,
+    mut scope: Scope,
+) -> io::Result<Preview> {
+    let mut extra_rows = EXTRA_ROWS;
+    let mut retained = 0;
+    let regex = compile(request)?;
+    let root = request.root.canonicalize()?;
+    let mut walk = walker(&root, &request.include, &scope.exclude, scope.shallow)?;
     let mut result = Preview::default();
     let mut bytes_read = 0;
     for entry in walk.by_ref().take(MAX_WALK) {
@@ -194,38 +250,86 @@ fn scan(
             ));
         }
         let Ok(entry) = entry else {
-            result.skipped += 1;
+            result.skip(&root, "Directory entry unavailable");
             continue;
         };
         if !entry.file_type().is_some_and(|kind| kind.is_file()) {
             continue;
         }
         let path = entry.path();
-        let Ok(metadata) = entry.metadata() else {
-            result.skipped += 1;
-            continue;
-        };
-        if metadata.len() > MAX_FILE || dirty.contains(path) {
-            result.skipped += 1;
+        if !scope
+            .filters
+            .allows(path.strip_prefix(&root).unwrap_or(path))
+        {
             continue;
         }
-        bytes_read += metadata.len();
+        let live = if find_only {
+            scope.live.remove(path)
+        } else {
+            None
+        };
+        if live.is_none() && dirty.contains(path) {
+            result.skip(
+                path,
+                if find_only {
+                    "Unsaved buffer unavailable or over search budget"
+                } else {
+                    "Unsaved edits"
+                },
+            );
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            result.skip(path, "Cannot read file metadata");
+            continue;
+        };
+        let size = live
+            .as_ref()
+            .map_or(metadata.len(), |item| item.2.len() as u64);
+        if size > MAX_FILE {
+            result.skip(path, "Over 8 MiB");
+            continue;
+        }
+        bytes_read += size;
         if bytes_read > MAX_BYTES || result.files.len() >= MAX_FILES {
             result.limited = true;
             return Ok(result);
         }
-        let Ok(file) = files::load_limited(path, None, MAX_FILE) else {
-            result.skipped += 1;
-            continue;
+        let source = live.as_ref().map(|item| (item.0, item.1));
+        let file = if let Some((_, _, text, format)) = live {
+            files::Loaded {
+                original: None,
+                indent: Default::default(),
+                path: path.to_owned(),
+                text: text.into(),
+                format,
+                stamp: DiskStamp::from_metadata(&metadata),
+            }
+        } else {
+            let file = match files::load_limited(path, None, MAX_FILE) {
+                Ok(file) => file,
+                Err(e) => {
+                    result.skip(path, &e.to_string());
+                    continue;
+                }
+            };
+            if file.path != path || file.format.mixed {
+                result.skip(
+                    path,
+                    if file.format.mixed {
+                        "Mixed line endings"
+                    } else {
+                        "Path changed"
+                    },
+                );
+                continue;
+            }
+            file
         };
-        if file.path != path || file.format.mixed {
-            result.skipped += 1;
-            continue;
-        }
         let sample_limit = BASE_ROWS + extra_rows;
         if !steps.is_empty() {
             if file.text.len() > crate::tools::MAX_BYTES {
-                result.skipped += 1;
+                result.skip(path, "Over 2 MiB recipe limit");
                 continue;
             }
             let output = crate::recipe::run(steps, &file.text)
@@ -292,10 +396,19 @@ fn scan(
                 fingerprint: fingerprint(&file.text),
                 format: file.format,
             });
-        } else if let Some(preview) =
-            preview_file(file, &regex, request, cancel, sample_limit, find_only)?
-        {
+        } else if let Some(preview) = preview_file(
+            file,
+            &regex,
+            request,
+            cancel,
+            sample_limit,
+            find_only,
+            scope.individual && !find_only,
+        )? {
             extra_rows -= preview.samples.len().saturating_sub(BASE_ROWS);
+            if let Some(identity) = source {
+                result.live.insert(result.files.len(), identity);
+            }
             result.files.push(preview);
         }
     }
@@ -321,6 +434,7 @@ fn preview_file(
     cancel: &AtomicBool,
     sample_limit: usize,
     find_only: bool,
+    individual: bool,
 ) -> io::Result<Option<FilePreview>> {
     let mut samples = Vec::new();
     let mut matches = 0;
@@ -328,6 +442,7 @@ fn preview_file(
     let mut line = 1;
     let mut replacement = String::new();
     let mut hunk: Option<Hunk> = None;
+    let (mut line_start, mut line_end) = (0, 0);
     for capture in regex.captures_iter(&file.text) {
         if cancel.load(Ordering::Relaxed) {
             return Err(io::Error::new(
@@ -351,7 +466,10 @@ fn preview_file(
         if samples.len() >= sample_limit {
             continue;
         }
-        if hunk.as_ref().is_some_and(|hunk| hit.start() > hunk.end) {
+        if hunk
+            .as_ref()
+            .is_some_and(|hunk| individual || hit.start() > hunk.end)
+        {
             samples.push(
                 hunk.take()
                     .expect("open preview hunk")
@@ -362,11 +480,12 @@ fn preview_file(
             }
         }
         let hunk = hunk.get_or_insert_with(|| {
-            line += memchr::memchr_iter(b'\n', &file.text.as_bytes()[prior..hit.start()]).count();
+            let gap = &file.text.as_bytes()[prior..hit.start()];
+            for nl in memchr::memchr_iter(b'\n', gap) {
+                line += 1;
+                line_start = prior + nl + 1;
+            }
             prior = hit.start();
-            let line_start = file.text[..hit.start()]
-                .rfind('\n')
-                .map_or(0, |index| index + 1);
             let prefix = &file.text[line_start..hit.start()];
             let context = snippet_context(prefix);
             let mut before = String::new();
@@ -388,9 +507,12 @@ fn preview_file(
             }
         });
         if hit.end() > hunk.end || hunk.changes == 0 {
-            hunk.end = file.text[hit.end()..]
-                .find('\n')
-                .map_or(file.text.len(), |offset| hit.end() + offset);
+            if line_end == 0 || hit.end() > line_end {
+                line_end = file.text[hit.end()..]
+                    .find('\n')
+                    .map_or(file.text.len(), |offset| hit.end() + offset);
+            }
+            hunk.end = line_end;
         }
         let gap = &file.text[hunk.cursor..hit.start()];
         if !find_only {
@@ -569,7 +691,14 @@ impl FilePreview {
                 .samples
                 .iter()
                 .zip(flags)
-                .filter_map(|(sample, yes)| (!yes).then_some(sample.line))
+                .filter_map(|(sample, yes)| {
+                    let at = sample
+                        .first_match
+                        .as_ref()
+                        .filter(|_| sample.changes == 1)
+                        .map(|hit| hit.range.start as usize);
+                    (!yes).then_some((sample.line, at))
+                })
                 .collect();
         }
         let mut select = flags.iter();
@@ -600,7 +729,12 @@ fn render(
                 let Some(hit) = caps.get(0) else { continue };
                 line += memchr::memchr_iter(b'\n', &input.as_bytes()[prior..hit.start()]).count();
                 prior = hit.start();
-                if entry.omitted.binary_search(&line).is_ok() {
+                if entry.omitted.binary_search(&(line, None)).is_ok()
+                    || entry
+                        .omitted
+                        .binary_search(&(line, Some(hit.start())))
+                        .is_ok()
+                {
                     continue;
                 }
                 output.push_str(&input[at..hit.start()]);
@@ -911,6 +1045,95 @@ mod tests {
     use super::*;
     use std::fs;
 
+    #[test]
+    fn live_find_respects_globs_and_depth_and_never_writes_dirty_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let live = root.join("open file.txt");
+        fs::write(&live, "disk only").unwrap();
+        fs::write(root.join("omit.txt"), "hit").unwrap();
+        fs::write(root.join("other.md"), "hit").unwrap();
+        fs::create_dir(root.join("dir")).unwrap();
+        fs::write(root.join("dir/inside.txt"), "hit").unwrap();
+        let req = Request {
+            root,
+            query: "hit".into(),
+            replacement: "edit".into(),
+            include: "*.txt".into(),
+            options: Options::default(),
+        };
+        let scope = || Scope {
+            filters: Default::default(),
+            exclude: "omit*".into(),
+            shallow: true,
+            individual: false,
+            live: HashMap::from([(
+                live.clone(),
+                (12, 7, "edited\nhit".into(), Format::default()),
+            )]),
+        };
+        let dirty = HashSet::from([live.clone()]);
+        let run =
+            |find, scope| scan(&req, &dirty, &AtomicBool::new(false), &[], find, scope).unwrap();
+        let found = run(true, scope());
+        assert_eq!(found.files.len(), 1);
+        assert_eq!(found.live[&0], (12, 7));
+        assert_eq!(found.files[0].path, live);
+        let saved = std::sync::Arc::new(found.clone()).saved_only();
+        assert!(saved.live.is_empty());
+        assert!(saved.files.iter().all(|f| f.path != live));
+        let replace = run(false, scope());
+        assert!(replace.files.is_empty());
+        assert_eq!(replace.skipped, 1);
+        assert!(replace.omissions[0].contains("open file.txt"));
+        assert_eq!(
+            run(
+                true,
+                Scope {
+                    shallow: false,
+                    ..scope()
+                }
+            )
+            .files
+            .len(),
+            2
+        );
+        assert_eq!(fs::read_to_string(&live).unwrap(), "disk only");
+    }
+    #[test]
+    fn individual_checks_skip_one_capture_on_the_same_line() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let path = root.join("s.txt");
+        fs::write(&path, "ab12 ab13 ab14\nab15").unwrap();
+        let req = Request {
+            root,
+            query: r"ab(\d+)".into(),
+            replacement: "id=$1".into(),
+            include: String::new(),
+            options: Options {
+                regex: true,
+                case_sensitive: true,
+            },
+        };
+        let mut preview = scan(
+            &req,
+            &HashSet::new(),
+            &AtomicBool::new(false),
+            &[],
+            false,
+            Scope {
+                individual: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(preview.line_selection()[0].len(), 4);
+        preview.files[0].retain_rows(&[true, false, true, false]);
+        let result = apply(&req, &preview.files, &[0], None);
+        assert!(result.failure.is_none());
+        assert_eq!(fs::read_to_string(path).unwrap(), "id=12 ab13 id=14\nab15");
+    }
     #[test]
     fn selective_edit_beyond_first_forty_lines() {
         let tmp = tempfile::tempdir().unwrap();

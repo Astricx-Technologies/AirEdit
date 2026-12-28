@@ -24,6 +24,9 @@ pub struct Document {
     pub viewport: Option<(i32, i32)>,
     pub folds: crate::editor::FoldState,
     pub language: Option<String>,
+    pub project_language: Option<&'static str>,
+    pub wrap: Option<bool>,
+    pub sql_dialect: crate::tools::SqlDialect,
     pub private: bool,
     pub recovered: bool,
     pub review: Option<Box<crate::merge::Link>>,
@@ -101,6 +104,9 @@ impl Document {
             viewport: None,
             folds: Default::default(),
             language: None,
+            project_language: None,
+            wrap: None,
+            sql_dialect: Default::default(),
             private: false,
             recovered: false,
             review: None,
@@ -205,6 +211,8 @@ impl Document {
         };
         document.cursor = document.buffer.align(draft.cursor);
         document.language = draft.language;
+        document.wrap = draft.wrap;
+        document.sql_dialect = draft.sql_dialect;
         document.pinned = draft.pinned;
         if document.large.is_none() {
             document.buffer.set_bookmarks(draft.bookmarks);
@@ -224,6 +232,8 @@ impl Document {
             && self.buffer.indent() == Default::default()
             && self.format == Format::default()
             && self.review.is_none()
+            && self.wrap.is_none()
+            && self.sql_dialect == crate::tools::SqlDialect::Generic
             && !self.dirty()
             && self.buffer.len() == 0
             && self.buffer.bookmarks().is_empty()
@@ -316,12 +326,15 @@ impl Document {
         if self.large.is_some() {
             return "Plain Text";
         }
-        self.language.as_deref().unwrap_or_else(|| {
-            self.path
-                .as_deref()
-                .map(|path| syntax::guess(Some(path)))
-                .unwrap_or_else(|| syntax::guess(Some(std::path::Path::new(&self.name))))
-        })
+        self.language
+            .as_deref()
+            .or(self.project_language)
+            .unwrap_or_else(|| {
+                self.path
+                    .as_deref()
+                    .map(|path| syntax::guess(Some(path)))
+                    .unwrap_or_else(|| syntax::guess(Some(std::path::Path::new(&self.name))))
+            })
     }
 
     pub fn snapshot(&self) -> Draft {
@@ -346,6 +359,8 @@ impl Document {
             format: self.format,
             stamp: self.stamp.clone(),
             language: self.language.clone(),
+            wrap: self.wrap,
+            sql_dialect: self.sql_dialect,
             cursor: self.cursor,
             large_page: self.large.as_ref().map(|page| page.index),
             pinned: self.pinned,

@@ -78,6 +78,7 @@ impl Keymap {
         bind(SearchAll, shift | 'k');
         bind(Open, primary | 'o');
         bind(Save, primary | 's');
+        bind(SaveAll, if mac { alt | 's' } else { shift | Key::F12 });
         bind(SaveAs, shift | 's');
         bind(Close, primary | 'w');
         bind(ReopenTab, shift | 't');
@@ -203,6 +204,7 @@ fn label(keys: Shortcut, mac: bool) -> String {
         Key::F6 => label.push_str("F6"),
         Key::F7 => label.push_str("F7"),
         Key::F8 => label.push_str("F8"),
+        Key::F12 => label.push_str("F12"),
         Key::Tab => label.push_str("Tab"),
         Key::Escape => label.push_str(ESC),
         key => label.push(
@@ -467,7 +469,14 @@ pub fn event_action(profile: Profile) -> Option<Action> {
     };
     // The comparison widget owns these commands. Never dispatch a remapped
     // copy from the root window, an unrelated document or a text field.
-    action.filter(|a| !matches!(a, Action::Compare(_)))
+    match action {
+        Some(a @ (Action::NextTab | Action::PreviousTab))
+            if key == Key::Tab && mods.contains(Shortcut::Ctrl) =>
+        {
+            Some(Action::StepTab(a == Action::PreviousTab))
+        }
+        other => other.filter(|a| !matches!(a, Action::Compare(_))),
+    }
 }
 
 pub fn shortcut(profile: Profile, find_open: bool) -> Option<Action> {

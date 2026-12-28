@@ -49,12 +49,16 @@ Open the command palette with **⇧⌘P** on macOS or **Ctrl+Shift+P** on Window
 | What you want to do | Where to start |
 | --- | --- |
 | Find something you typed, even in an unsaved tab | **Search Everywhere** searches live text, files, scratchpads and commands. Use the history prefix to search saved versions. |
+| See other uses of a name | Double-click a word. Click elsewhere to clear the highlights. |
+| Save several open files | **File → Save All**. Check the summary for drafts or conflicts that need attention. |
+| Recheck a comparison | Use **Rescan** to compare unsaved edits. Red marks changed pairs and green marks one-sided lines. |
 | Edit matches from multiple files | **Find in Files** → **Edit Results**. Save to preview the changes, then choose what to write. |
 | See a price change in shuffled data | **Compare with File** → **Suggest matching keys…**. Match a shared JSON, CSV or TSV field and choose which fields to ignore. |
 | Fix a spreadsheet export | **Edit CSV or TSV as Table**. Edit a cell, paste a rectangle of values and choose **Source** to inspect the text. |
 | Check a large log | **Follow Log File**. Filter messages, pin a baseline and compare error counts. Large UTF-8 files support paged editing and disk search. |
 | Convert a spreadsheet without a script | **Paste Special** turns copied cells into CSV, JSON records or a Markdown table. |
-| Recover a change | **Local History** restores individual blocks. **Folder Edit Timeline** previews earlier batches across restarts. **Review Disk Changes** opens a separate draft when the file on disk has changed. |
+| Preview an edit | [Data Lens](docs/guide.md#preview-a-paste-or-selection) previews formatting and conversion beside the source. Choose **Apply** to change the text. |
+| Recover a change | **Local History** previews saved versions and restores one line or a block. **Folder Edit Timeline** previews earlier batches across restarts. **Review Disk Changes** opens a separate draft when the file on disk has changed. |
 | Automate cleanup | **Start Recording Text Edits**. Save a named macro and preview it on another folder. |
 | Focus on a section of code | Use the chevrons beside the line numbers to collapse and expand blocks. Edit nearby text with the rest folded. |
 | Work with a project | Explore folders, use multiple cursors, stage Git changes by hunk or request completions from an installed language server. |

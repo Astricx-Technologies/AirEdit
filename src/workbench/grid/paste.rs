@@ -123,6 +123,9 @@ impl Grid {
     }
 
     pub(crate) fn request(&mut self) -> Result<Ticket, &'static str> {
+        if self.sheet.borrow().order.is_some() || self.projection.is_some() {
+            return Err("Choose View → Show source order before pasting a rectangle.");
+        }
         if self.paste_pending() {
             return Err("Waiting for the previous paste.");
         }

@@ -2,7 +2,7 @@ mod keyboard;
 const ROW_PAD: i32 = 3;
 const ROW_H: i32 = 69;
 // Compact header, selection, footer, complete before/after pair and scroll track.
-pub(crate) const MIN_PANEL_HEIGHT: i32 = 63 + 23 + 30 + ROW_H + 10;
+pub(crate) const MIN_PANEL_HEIGHT: i32 = 92 + 23 + 32 + ROW_H + 10;
 use crate::{
     actions::Message,
     appearance::{self, ButtonLook, Colors},
@@ -32,12 +32,16 @@ use std::{
 #[derive(Clone, Copy)]
 pub enum Event {
     Browse,
+    Filters,
     Edit,
     Case,
     Regex,
     Preview,
     Close,
     Mode,
+    FindMode,
+    Skipped,
+    Expand,
     Jump(usize, usize),
     Apply,
     Row(usize, usize),
@@ -50,6 +54,8 @@ pub enum Event {
 
 #[derive(Default)]
 struct Rows {
+    reveal: crate::motion::Feedback,
+    revealed_file: Option<usize>,
     paths: Vec<FileRow>,
     included: Vec<bool>,
     lines: Vec<Vec<bool>>,
@@ -91,6 +97,12 @@ pub struct View {
     pub query: Input,
     pub replacement: Input,
     pub include: Input,
+    pub exclude: Input,
+    pub filters: Button,
+    pub depth: Button,
+    pub skipped: Button,
+    pub expand: Button,
+    find_mode: Button,
     pub case: Button,
     pub regex: Button,
     pub scan: Button,
@@ -101,7 +113,7 @@ pub struct View {
     pub folder_path: Input,
     folder_field: (Frame, Frame),
     title: Frame,
-    fields: [(Frame, Frame); 3],
+    fields: [(Frame, Frame); 4],
     header: Frame,
     list_header: Frame,
     divider: Frame,
@@ -136,11 +148,54 @@ impl View {
             colors,
         );
         ui::name_icon_button(&mut browse, "Choose search folder", "Choose search folder");
-        let (query, query_field) = field("Find", sender, colors);
-        let (replacement, replacement_field) = field("Replace", sender, colors);
+        let (mut query, query_field) = field("Find", sender, colors);
+        let (mut replacement, replacement_field) = field("Replace", sender, colors);
         let (include, include_field) = field("Include", sender, colors);
+        let (mut exclude, exclude_field) = field("Exclude", sender, colors);
+        exclude.set_tooltip("Skip patterns separated by commas, e.g. *.tmp, vendor/**");
+        let mut include = include;
+        include.set_tooltip("File patterns separated by commas, e.g. *.csv, *.tsv");
+        for entry in [&mut query, &mut replacement] {
+            entry.set_type(fltk::input::InputType::Multiline);
+            entry.set_tooltip(&format!(
+                "{} for a new line, {} to search",
+                crate::actions::shortcuts::SHIFT_ENTER,
+                crate::actions::shortcuts::ENTER
+            ));
+        }
+        let mut filters = button(
+            ("", Some(Control::Sliders)),
+            Event::Filters,
+            ButtonLook::Outline,
+            sender,
+            colors,
+        );
+        filters.set_type(ButtonType::Toggle);
+        ui::name_icon_button(
+            &mut filters,
+            "File filters",
+            "Choose file types and folders",
+        );
+        let mut depth = button(
+            ("Subfolders", None),
+            Event::Edit,
+            ButtonLook::Outline,
+            sender,
+            colors,
+        );
+        depth.set_type(ButtonType::Toggle);
+        depth.set_value(true);
+        depth.set_tooltip("Include subfolders");
+        let mut find_mode = button(
+            ("Find", None),
+            Event::FindMode,
+            ButtonLook::Outline,
+            sender,
+            colors,
+        );
+        find_mode.set_type(ButtonType::Toggle);
         let mut case = button(
-            ("", Some(Control::Case)),
+            ("Match case", Some(Control::Case)),
             Event::Case,
             ButtonLook::Outline,
             sender,
@@ -149,14 +204,14 @@ impl View {
         case.set_type(ButtonType::Toggle);
         ui::name_icon_button(&mut case, "Match case", "Match case");
         let mut regex = button(
-            ("", Some(Control::Regex)),
+            ("Regex", Some(Control::Regex)),
             Event::Regex,
             ButtonLook::Outline,
             sender,
             colors,
         );
         regex.set_type(ButtonType::Toggle);
-        ui::name_icon_button(&mut regex, "Regular expression", "Regular expression");
+        ui::name_icon_button(&mut regex, "Regex", "Regular expression");
         let scan = button(
             ("Preview", None),
             Event::Preview,
@@ -385,7 +440,7 @@ impl View {
                     d::set_draw_color(theme.highlight);
                     d::draw_rounded_rectf(x + 6, y + 3 + data.cursor as i32 * 24, w - 12, 24, 5);
                 }
-                draw_matches(&data, theme, x, y, w, visible_rows(&viewport, 3, 24));
+                draw_matches(&data, theme, x, y, w, &viewport);
                 return;
             }
             let Some(file) = data
@@ -488,19 +543,37 @@ impl View {
             "Close Find in Files (Esc)",
         );
         let apply = button(
-            ("Apply Selected", None),
+            ("Save changes", None),
             Event::Apply,
             ButtonLook::Primary,
             sender,
             colors,
         );
-        let mode = button(
-            ("Replace", None),
-            Event::Mode,
+        let mut expand = button(
+            ("Expand", None),
+            Event::Expand,
             ButtonLook::Quiet,
             sender,
             colors,
         );
+        expand.set_tooltip("Expand or reduce the results panel");
+        let mut skipped = button(
+            ("Skipped", None),
+            Event::Skipped,
+            ButtonLook::Quiet,
+            sender,
+            colors,
+        );
+        skipped.hide();
+        let mut mode = button(
+            ("Replace", None),
+            Event::Mode,
+            ButtonLook::Outline,
+            sender,
+            colors,
+        );
+        mode.set_type(ButtonType::Toggle);
+        mode.set_tooltip("Show replacement preview controls");
         group.end();
         window.end();
         group.super_handle_first(false);
@@ -516,6 +589,12 @@ impl View {
             replace_mode: false,
             reviewing: false,
             query,
+            exclude,
+            filters,
+            depth,
+            skipped,
+            expand,
+            find_mode,
             replacement,
             include,
             case,
@@ -528,7 +607,7 @@ impl View {
             folder_path,
             folder_field,
             title,
-            fields: [query_field, replacement_field, include_field],
+            fields: [query_field, replacement_field, include_field, exclude_field],
             header,
             list_header,
             divider,
@@ -572,6 +651,7 @@ impl View {
             &mut self.query,
             &mut self.replacement,
             &mut self.include,
+            &mut self.exclude,
             &mut self.folder_path,
         ] {
             ui::apply_input_theme(input, theme);
@@ -643,6 +723,11 @@ impl View {
         self.query.hide();
         self.replacement.hide();
         self.include.hide();
+        self.exclude.hide();
+        self.find_mode.hide();
+        self.filters.hide();
+        self.depth.hide();
+        self.title.show();
         self.layout();
     }
 
@@ -669,6 +754,13 @@ impl View {
             self.fields[0].1.show();
             self.query.show();
         }
+        self.title.hide();
+        self.find_mode.show();
+        self.find_mode.set_value(!replace);
+        self.filters.show();
+        self.depth.show();
+        self.exclude.show();
+        self.include.show();
         self.replace_mode = replace;
         self.mode.set_value(replace);
         let command = if replace {
@@ -686,7 +778,11 @@ impl View {
             "Find in Files"
         });
         self.data.borrow_mut().replace = replace;
-        for (label, border) in &mut self.fields[1..] {
+        for (label, border) in &mut self.fields[2..] {
+            label.show();
+            border.show();
+        }
+        for (label, border) in &mut self.fields[1..2] {
             visibility(label, replace);
             visibility(border, replace);
         }
@@ -697,11 +793,10 @@ impl View {
         if replace {
             self.replacement.show();
             self.include.show();
-            self.apply.set_label("Apply Selected");
+            self.apply.set_label("Save changes");
             self.select_all.show();
         } else {
             self.replacement.hide();
-            self.include.hide();
             self.apply.set_label("Edit Results");
             self.select_all.hide();
         }
@@ -731,8 +826,17 @@ impl View {
                 }
             })
             .collect();
+        visibility(
+            &mut self.skipped,
+            preview.as_ref().is_some_and(|p| !p.omissions.is_empty()),
+        );
         data.preview = preview;
         data.closed.clear();
+        data.revealed_file = None;
+        if !data.replace && data.preview.is_some() {
+            data.reveal
+                .play(&self.detail_scroll, |viewport| viewport.redraw());
+        }
         if data.replace {
             data.find_rows.clear();
         } else {
@@ -755,7 +859,9 @@ impl View {
                         .filter(|path| !path.as_os_str().is_empty())
                         .map(|path| path.display().to_string())
                         .unwrap_or_else(|| "Folder root".into());
-                    let directory = if preview.relocated.contains(&i) {
+                    let directory = if preview.live.contains_key(&i) {
+                        format!("Unsaved · {directory}")
+                    } else if preview.relocated.contains(&i) {
                         format!("Moved lines · {directory}")
                     } else {
                         directory
@@ -847,7 +953,13 @@ impl View {
                     "{} of {} {}",
                     flags.iter().filter(|yes| **yes).count(),
                     flags.len(),
-                    if detail.is_some_and(folder::FilePreview::has_blocks) {
+                    if detail.is_some_and(|file| file
+                        .samples
+                        .windows(2)
+                        .any(|pair| pair[0].line == pair[1].line))
+                    {
+                        "matches"
+                    } else if detail.is_some_and(folder::FilePreview::has_blocks) {
                         if flags.len() == 1 { "block" } else { "blocks" }
                     } else if flags.len() == 1 {
                         "line"
@@ -894,7 +1006,7 @@ impl View {
     pub(crate) fn qa_check_header(&self) -> Result<(), String> {
         d::set_font(self.status.label_font(), self.status.label_size());
         if d::width(&self.status.label()).ceil() as i32 + 8 > self.status.w()
-            || self.status.x() + self.status.w() >= self.query.x()
+            || self.status.y() + self.status.h() > self.query.y()
             || self.query.w() < 120
             || self.detail_scroll.h() < ROW_H
         {
@@ -978,7 +1090,7 @@ impl View {
         self.layout();
     }
 
-    fn layout(&self) {
+    pub(crate) fn layout(&self) {
         self.layout_parts().place(
             self.group.x(),
             self.group.y(),
@@ -1001,7 +1113,13 @@ impl View {
                 self.query.clone(),
                 self.replacement.clone(),
                 self.include.clone(),
+                self.exclude.clone(),
             ],
+            find_mode: self.find_mode.clone(),
+            filters: self.filters.clone(),
+            depth: self.depth.clone(),
+            skipped: self.skipped.clone(),
+            expand: self.expand.clone(),
             case: self.case.clone(),
             regex: self.regex.clone(),
             scan: self.scan.clone(),
@@ -1031,8 +1149,13 @@ struct Layout {
     browse: Button,
     folder_path: Input,
     folder_field: (Frame, Frame),
-    fields: [(Frame, Frame); 3],
-    inputs: [Input; 3],
+    fields: [(Frame, Frame); 4],
+    inputs: [Input; 4],
+    filters: Button,
+    depth: Button,
+    skipped: Button,
+    expand: Button,
+    find_mode: Button,
     case: Button,
     regex: Button,
     scan: Button,
@@ -1055,53 +1178,75 @@ struct Layout {
 
 impl Layout {
     fn place(&mut self, x: i32, y: i32, w: i32, h: i32, replace: bool) {
-        let compact = replace && !self.reviewing && h < MIN_PANEL_HEIGHT + 28;
+        let narrow = w < 800;
+        let multi = h >= if narrow { 288 } else { 264 }
+            && (self.inputs[0].value().contains('\n')
+                || (replace && self.inputs[1].value().contains('\n')));
+        let extra = if multi { 32 } else { 0 };
         let head = if self.reviewing {
             34
-        } else if replace && !compact {
-            91
         } else {
-            63
+            92 + extra + if narrow { 29 } else { 0 }
         };
-        let foot = 30;
-        let left = (w * 31 / 100).clamp(210, 350);
+        let foot = 32;
+        let left = (w * 31 / 100).clamp(190, 350);
         self.header.resize(x, y, w, head);
-        self.title.resize(x + 13, y + 2, 135, 28);
-        let summary_w = (w - 570).clamp(170, 208);
-        self.status.resize(x + 151, y + 2, summary_w, 28);
-        let query_x = x + 151 + summary_w + 8;
-        let field_w = (x + w - 260 - query_x).max(80);
+        self.find_mode.resize(x + 10, y + 3, 52, 26);
+        self.mode.resize(x + 64, y + 3, 80, 26);
+        let (cw, rw) = if w >= 840 { (117, 85) } else { (27, 27) };
+        self.status.resize(x + 155, y + 2, w - 293 - cw - rw, 27);
+        self.case.resize(x + w - 133 - cw - rw, y + 3, cw, 26);
+        self.regex.resize(x + w - 130 - rw, y + 3, rw, 26);
+        self.scan.resize(x + w - 126, y + 3, 82, 26);
+        self.close.resize(x + w - 39, y + 3, 28, 26);
+        let field = (w - 30) / 2;
         self.fields[0].0.hide();
-        self.fields[0].1.resize(query_x, y + 4, field_w, 25);
-        self.inputs[0].resize(query_x + 6, y + 6, field_w - 12, 21);
-        let path_width = if compact {
-            w * 31 / 100
-        } else {
-            (w - 112).max(100)
-        };
-        self.folder_field.0.resize(x + 13, y + 33, 57, 24);
-        self.folder_field.1.resize(x + 70, y + 33, path_width, 24);
-        self.folder_path.resize(x + 76, y + 35, path_width - 35, 20);
-        self.browse.resize(x + 70 + path_width - 28, y + 34, 26, 22);
-        let (field_y, columns) = if compact {
-            let first = 70 + path_width + 13;
-            let width = (w - first - 26) / 2;
-            (y + 33, [(first, width), (first + width + 13, width)])
-        } else {
-            (y + 61, [(13, 285), (311, w - 353)])
-        };
-        for (index, (offset, width)) in columns.into_iter().enumerate() {
-            let ((label, border), input) =
-                (&mut self.fields[index + 1], &mut self.inputs[index + 1]);
-            label.resize(x + offset, field_y, 58, 24);
-            border.resize(x + offset + 58, field_y, width - 58, 24);
-            input.resize(x + offset + 64, field_y + 2, width - 70, 20);
+        for i in 0..4 {
+            let ((label, border), input) = (&mut self.fields[i], &mut self.inputs[i]);
+            let (sx, sy, width, h) = match i {
+                0 => (
+                    x + 10,
+                    y + 33,
+                    if replace { field } else { w - 20 },
+                    25 + extra,
+                ),
+                1 => (x + 20 + field, y + 33, field, 25 + extra),
+                _ if narrow => (
+                    x + 10 + (i as i32 - 2) * (field + 10),
+                    y + 91 + extra,
+                    field,
+                    24,
+                ),
+                _ => {
+                    let col = (w - 160) * 28 / 100;
+                    (
+                        x + w - 142 - (4 - i as i32) * col,
+                        y + 62 + extra,
+                        col - 6,
+                        24,
+                    )
+                }
+            };
+            let pad = if i == 0 { 0 } else { 56 };
+            label.resize(sx, sy, pad, h);
+            border.resize(sx + pad, sy, width - pad, h);
+            input.resize(sx + pad + 5, sy + 2, width - pad - 10, h - 4);
         }
-        self.case.resize(x + w - 253, y + 3, 26, 27);
-        self.regex.resize(x + w - 225, y + 3, 26, 27);
-        self.mode.resize(x + w - 196, y + 3, 73, 27);
-        self.scan.resize(x + w - 119, y + 3, 71, 27);
-        self.close.resize(x + w - 41, y + 3, 29, 27);
+        let path_width = if narrow {
+            w - 206
+        } else {
+            w - 216 - 2 * ((w - 160) * 28 / 100)
+        };
+        self.folder_field.0.resize(x + 10, y + 62 + extra, 50, 24);
+        self.folder_field
+            .1
+            .resize(x + 60, y + 62 + extra, path_width, 24);
+        self.folder_path
+            .resize(x + 65, y + 64 + extra, path_width - 34, 20);
+        self.browse
+            .resize(x + 32 + path_width, y + 63 + extra, 26, 22);
+        self.filters.resize(x + w - 140, y + 62 + extra, 28, 24);
+        self.depth.resize(x + w - 106, y + 62 + extra, 96, 24);
         if self.reviewing {
             self.title.resize(x + 12, y + 2, 144, 28);
             self.status.resize(x + 164, y + 2, w - 348, 28);
@@ -1156,9 +1301,22 @@ impl Layout {
             old_y.min(canvas_h - viewport_h),
         );
         self.bottom.resize(x, y + h - foot, w, foot);
-        self.footer
-            .resize(x + 12, y + h - foot + 1, w - 176, foot - 2);
-        self.apply.resize(x + w - 151, y + h - 28, 137, 25);
+        let action = if replace {
+            (w / 3).clamp(164, 244)
+        } else {
+            120
+        };
+        let skipped = if self.skipped.visible() { 76 } else { 0 };
+        self.expand.resize(x + 5, y + h - 29, 68, 26);
+        self.skipped.resize(x + 75, y + h - 29, skipped, 26);
+        self.footer.resize(
+            x + 82 + skipped,
+            y + h - foot + 1,
+            (w - action - 100 - skipped).max(1),
+            foot - 2,
+        );
+        self.apply
+            .resize(x + w - action - 9, y + h - 29, action, 26);
     }
 }
 
@@ -1183,8 +1341,10 @@ fn draw_matches(
     x: i32,
     y: i32,
     w: i32,
-    visible: std::ops::Range<usize>,
+    viewport: &Scroll,
 ) {
+    let visible = visible_rows(viewport, 3, 24);
+    let inset = (6. * (1. - data.reveal.progress())).round() as i32;
     let Some(preview) = &data.preview else {
         return;
     };
@@ -1201,6 +1361,12 @@ fn draw_matches(
         }
         let row = &data.paths[file];
         if let Some(sample) = sample {
+            let slide = if data.revealed_file.is_none_or(|f| f == file) {
+                inset
+            } else {
+                0
+            };
+            let (x, w) = (x + slide, w - slide);
             let hit = &preview.files[file].samples[sample];
             text(
                 &hit.line.to_string(),
@@ -1228,6 +1394,9 @@ fn draw_matches(
             );
             d::pop_clip();
         } else {
+            // A single long excerpt can widen the canvas. Keep the
+            // per-file count in view while the source scrolls beneath it.
+            let w = w.min(viewport.w() + viewport.xposition() - 14);
             let glyph = if data.closed.contains(&file) {
                 Control::Right
             } else {
@@ -1245,7 +1414,7 @@ fn draw_matches(
                 p.ink,
             );
             text(
-                &format!("{} matches", row.count),
+                &match_count(row.count),
                 (x + w - 94, row_y, 89, 24),
                 Font::Helvetica,
                 12,
@@ -1253,6 +1422,10 @@ fn draw_matches(
             );
         }
     }
+}
+
+fn match_count(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "match" } else { "matches" })
 }
 
 fn field_action(key: Key) -> Option<Event> {
@@ -1271,6 +1444,12 @@ fn field(name: &str, sender: Sender<Message>, colors: &Colors) -> (Input, (Frame
     let theme = colors.clone();
     input.super_handle_first(false);
     input.handle(move |field, event| {
+        if event == UiEvent::KeyDown
+            && fltk::app::event_key() == Key::Down
+            && field.value().contains('\n')
+        {
+            return false;
+        }
         if event == UiEvent::KeyDown
             && !fltk::app::event_state().intersects(
                 fltk::enums::Shortcut::Ctrl

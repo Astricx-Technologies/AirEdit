@@ -17,14 +17,37 @@ pub fn initialize() {
     #[cfg(target_os = "windows")]
     {
         let fonts = app::get_font_names();
-        let system = if fonts.iter().any(|font| font.contains("Segoe UI Variable")) {
-            "Segoe UI Variable"
-        } else {
-            "Segoe UI"
-        };
-        Font::set_font(Font::Helvetica, system);
+        let system = windows_ui_family(&fonts);
+        Font::set_font(Font::Helvetica, &format!(" {system}"));
         Font::set_font(Font::HelveticaBold, &format!("B{system}"));
     }
+}
+
+// GDI exposes the optical sizes as distinct families on some machines.
+// Never request a family solely because a different face starts with it.
+#[cfg(any(windows, test))]
+fn windows_ui_family(available: &[String]) -> &'static str {
+    ["Segoe UI Variable Text", "Segoe UI Variable"]
+        .into_iter()
+        .find(|family| {
+            available
+                .iter()
+                .any(|name| name.trim().eq_ignore_ascii_case(family))
+        })
+        .unwrap_or("Segoe UI")
+}
+
+#[test]
+fn windows_uses_installed_text_face_and_ignores_display_only_variants() {
+    let mut faces = vec![
+        " Segoe UI Variable Display".to_owned(),
+        "Segoe UI Variable Small".to_owned(),
+    ];
+    assert_eq!(windows_ui_family(&faces), "Segoe UI");
+    faces.push(" Segoe UI Variable".into());
+    assert_eq!(windows_ui_family(&faces), "Segoe UI Variable");
+    faces.push(" Segoe UI Variable Text".into());
+    assert_eq!(windows_ui_family(&faces), "Segoe UI Variable Text");
 }
 
 // Pango snapshots Fontconfig's families when it creates the first font map.

@@ -65,6 +65,11 @@ def run(binary, output, case, theme, name):
                   ["draft", "typed", "scrolled"] + [f"resize {i}" for i in range(1, 7)] +
                   [f"settled {i}" for i in range(1, 5)])
         report = {"ready": sample("ready")}
+        for event in ("editable buffer", "first frame"):
+            values = re.findall(rf"^airedit {event}: ([0-9.]+) ms$", log, re.M)
+            if len(values) != 1:
+                raise SystemExit(f"Missing or repeated {event} timing in {path}")
+            report[event.replace(" ", "_") + "_ms"] = float(values[0])
         for stage in stages:
             row = re.findall(rf"^Client at {stage} (\d+) us wall, (\d+) us CPU, (\d+) paints$", log, re.M)
             if len(row) != 1:
@@ -126,6 +131,17 @@ def main():
             if mode == "memory":
                 timings.extend(result["index_ms"])
     summary["median_index_ms_without_images"] = statistics.median(timings)
+    blanks = summary["blank"]
+    # A blank buffer already exists before native rendering allocates window
+    # surfaces. Report both, so the smaller pre-paint sample cannot hide them.
+    summary["blank_medians"] = {
+        "main_to_editable_ms": statistics.median(row["editable_buffer_ms"] for row in blanks),
+        "main_to_frame_ms": statistics.median(row["first_frame_ms"] for row in blanks),
+        "ready_bytes": statistics.median(row["ready"]["Physical footprint"] for row in blanks),
+        "idle_bytes": statistics.median(row["idle 5"]["Physical footprint"] for row in blanks),
+        "idle_cpu_percent": statistics.median(row["idle_cpu_percent"] for row in blanks),
+    }
+    print("Blank window medians", summary["blank_medians"])
     report = args.output / "footprint.json"
     report.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(f"PASS three window cycles, two dense JSON tabs, two folder watches and 20 exact transfers with Undo. See {report}")

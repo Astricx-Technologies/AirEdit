@@ -1,4 +1,6 @@
 use crate::files::{self, DiskStamp, Encoding, Format};
+mod containers;
+pub(crate) use containers::{Container, verify_viewer};
 mod find;
 pub use find::{Hits, scan};
 use std::{
@@ -160,16 +162,35 @@ pub enum DocumentData {
 pub fn open(path: &Path, requested: Option<Encoding>) -> io::Result<DocumentData> {
     let path = path.canonicalize()?;
     let stamp = require_stamp(&path)?;
+    if requested.is_none() {
+        containers::check(&path, &stamp, false)?;
+    }
+    let result = open_source(&path, &stamp, requested);
+    if requested.is_none()
+        && result
+            .as_ref()
+            .is_err_and(|e| e.kind() == io::ErrorKind::InvalidData)
+    {
+        containers::check(&path, &stamp, true)?;
+    }
+    result
+}
+
+fn open_source(
+    path: &Path,
+    stamp: &DiskStamp,
+    requested: Option<Encoding>,
+) -> io::Result<DocumentData> {
     if stamp.len() <= AUTO_PAGE_BYTES
         || (requested.is_some() && stamp.len() <= files::MAX_EDIT_BYTES)
     {
-        let file = files::load_for_editing(&path, requested, files::MAX_EDIT_BYTES)?;
+        let file = files::load_for_editing(path, requested, files::MAX_EDIT_BYTES)?;
         return Ok(DocumentData::Text(file));
     }
     if requested.is_some_and(|encoding| !matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom)) {
         return Err(files::invalid("Large File Mode supports UTF-8 text."));
     }
-    open_page(&path, &stamp, 0).map(DocumentData::Large)
+    open_page(path, stamp, 0).map(DocumentData::Large)
 }
 
 pub fn require_stamp(path: &Path) -> io::Result<DiskStamp> {

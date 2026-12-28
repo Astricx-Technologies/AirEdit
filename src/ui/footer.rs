@@ -27,12 +27,12 @@ pub(super) fn control(
 ) {
     let mut notice = notice.clone();
     let hint = hint.clone();
-    let inside = Rc::new(Cell::new(false));
+    let inside = Rc::new(Cell::new(crate::motion::Hover::new()));
     let hover = inside.clone();
     button.handle(move |button, event| {
         match event {
             Event::Enter => {
-                hover.set(true);
+                crate::motion::Hover::retarget(&hover, button, true);
                 hint.set(Some(if wrap {
                     Hint::Wrap(button.value())
                 } else {
@@ -40,9 +40,16 @@ pub(super) fn control(
                 }));
                 notice.redraw();
             }
-            Event::Hide | Event::Leave if hover.replace(false) => {
-                hint.set(None);
-                notice.redraw();
+            Event::Hide | Event::Leave => {
+                crate::motion::Hover::retarget(&hover, button, false);
+                // A delayed Leave must not clear the adjacent control's hint.
+                if hint
+                    .get()
+                    .is_some_and(|h| matches!(h, Hint::Wrap(_)) == wrap)
+                {
+                    hint.set(None);
+                    notice.redraw();
+                }
             }
             Event::Focus | Event::Unfocus => (),
             _ => return false,
@@ -57,11 +64,12 @@ pub(super) fn control(
         d::set_draw_color(p.chrome);
         d::draw_rectf(x, y, w, h);
         let on = wrap && button.value();
-        if inside.get() || on {
+        let hover = inside.get().value();
+        if hover > 0. || on {
             d::set_draw_color(if on {
                 p.focus
             } else {
-                Color::color_average(p.focus, p.chrome, 0.55)
+                Color::color_average(p.focus, p.chrome, 0.55 * hover)
             });
             appearance::fill_rounded(x, y, w, h, 6);
         }

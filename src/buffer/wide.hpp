@@ -18,6 +18,7 @@ struct Wide : Fl_Text_Display {
 
     // Only the supported fixed-pitch editor font can skip shaping plain
     // printable runs. The editor mirrors its 24 styles for review marks.
+    // Compare has a 32-entry set with extra one-sided syntax colors.
     // The last entry in each set controls line height only.
     static int cell_width(Fl_Text_Display& view) {
         const int n = view.*&Wide::mNStyles;
@@ -26,7 +27,7 @@ struct Wide : Fl_Text_Display {
         const double width = view.col_to_x(1);
         if (width < 1 || width > 1024 || width != int(width)) return 0;
         for (int i = 0; i < n; ++i) {
-            if ((n == 24 || n == 48) && i % 24 == 23) continue;
+            if (((n == 24 || n == 48) && i % 24 == 23) || (n == 32 && i == 31)) continue;
             if (styles[i].font != view.textfont() || styles[i].size != view.textsize())
                 return 0;
         }

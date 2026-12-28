@@ -69,6 +69,8 @@ impl Editor {
             self.word_wrap,
             self.auto_indent,
             self.pair_brackets,
+            !self.disable_word_highlight,
+            !self.disable_paste_hints,
             guides,
             marks,
         ]);
@@ -78,7 +80,7 @@ impl Editor {
         self.sync_preferences();
         if let Some(page) = &mut self.settings_overlay {
             let (w, h) = (self.ui.window.w(), self.ui.window.h());
-            let offset = ((1. - self.settings_slide.fraction) * 24.).round() as i32;
+            let offset = ((1. - self.settings_slide.fraction) * -17.).round() as i32;
             self.preferences.offset.set(offset);
             page.place(0, 0, w, h);
             self.ui.set_settings_region(self.preferences.region.get());
@@ -144,7 +146,7 @@ impl Editor {
             self.remove_settings();
             return;
         }
-        let offset = ((1. - self.settings_slide.fraction) * 24.).round() as i32;
+        let offset = ((1. - self.settings_slide.fraction) * -17.).round() as i32;
         if offset != self.preferences.offset.get() {
             self.layout_settings();
         }
@@ -591,7 +593,16 @@ impl Editor {
                 if foreground {
                     self.ui.notice("");
                 }
-                let name = format!("Compare: {}", data.modified());
+                let track = self
+                    .snapshots
+                    .get(&data.source.ids[0])
+                    .filter(|t| t.live == data.source.ids[1])
+                    .map(|t| (t.list.clone(), t.at));
+                let name = if track.is_some() {
+                    format!("History · {}", data.modified())
+                } else {
+                    format!("Compare: {}", data.modified())
+                };
                 if refreshing.is_some_and(|id| !self.pages.contains_key(&id)) {
                     return;
                 }
@@ -606,7 +617,11 @@ impl Editor {
                     && let Some(view) = self.pages.get_mut(&id).and_then(|p| p.comparison.as_mut())
                 {
                     if view.source().ids == data.source.ids {
+                        let requested = view.rescanning;
                         view.install(data);
+                        if foreground && requested && !view.rescanning {
+                            self.ui.notice(&view.scan_result());
+                        }
                         return;
                     }
                     // A delayed swap cannot replace edits or a newer choice of
@@ -636,6 +651,9 @@ impl Editor {
                     panes,
                     &self.preferences,
                 );
+                if let Some((list, at)) = track {
+                    page.mount_history(&self.ui.colors, list, at);
+                }
                 if refreshing.is_some() {
                     if let Some(tab) = self.documents.iter_mut().find(|tab| tab.id == id) {
                         tab.name = name;
@@ -813,7 +831,12 @@ impl Editor {
         };
         let caret = transfer_caret(range.start, bytes.as_bytes());
         target.buffer.unselect();
+        let copied_at = range.start;
         target.buffer.replace_cstr(range, &bytes);
+        view.confirm_copy(side, copied_at);
+        if matches!(mark, Some(crate::actions::TransferPart::HistoryLine(_))) {
+            view.confirm_restore();
+        }
         drop(source);
         self.ui.end_transfer_review();
         view.selected.set(side);
@@ -851,6 +874,20 @@ impl Editor {
                 })
         });
         Some([a?, b?])
+    }
+
+    pub(super) fn rescan_comparison(&mut self, id: u64) {
+        if self.document().id != id {
+            return;
+        }
+        let Some(view) = self.pages.get_mut(&id).and_then(|p| p.comparison.as_mut()) else {
+            return;
+        };
+        // Coalesce repeated clicks into the active comparison worker. A
+        // result with stale revisions is discarded and retried after editing.
+        view.rescanning = true;
+        self.ui.notice("Rescanning current edits…");
+        self.refresh_comparison(id);
     }
 
     pub(super) fn refresh_comparison(&mut self, id: u64) {

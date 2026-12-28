@@ -6,6 +6,7 @@ pub(crate) struct Item {
     icon: Option<Control>,
     shortcut: &'static str,
     separator: bool,
+    navigation: Option<Key>,
 }
 
 impl Item {
@@ -15,8 +16,21 @@ impl Item {
             icon: Some(icon),
             shortcut: "",
             separator: false,
+            navigation: None,
         }
     }
+
+    pub(super) fn submenu(mut self) -> Self {
+        self.navigation = Some(Key::Right);
+        self
+    }
+
+    pub(super) fn back(label: &str) -> Self {
+        let mut item = Self::command(label, Control::Back);
+        item.navigation = Some(Key::Left);
+        item
+    }
+
     pub fn section(mut self) -> Self {
         self.separator = true;
         self
@@ -37,7 +51,20 @@ impl Item {
             icon: None,
             shortcut: "",
             separator: false,
+            navigation: None,
         }
+    }
+}
+
+fn travel(items: &[Item], key: Key, position: Option<usize>) -> Option<usize> {
+    match key {
+        Key::Left => items.iter().position(|e| e.navigation == Some(Key::Left)),
+        Key::Right => position.filter(|&i| {
+            items
+                .get(i)
+                .is_some_and(|e| e.navigation == Some(Key::Right))
+        }),
+        _ => None,
     }
 }
 
@@ -51,6 +78,18 @@ const ROW: i32 = 28;
 const PAD: i32 = 5;
 
 impl Anchor {
+    // FLTK widget positions are client-relative. A popup is a separate
+    // top-level window, including on displays left of the primary monitor.
+    pub(crate) fn for_widget(control: &impl WidgetExt) -> Option<Self> {
+        let owner = control.window()?;
+        Some(Self::Control(
+            owner.x_root() + control.x(),
+            owner.y_root() + control.y(),
+            control.w(),
+            control.h(),
+        ))
+    }
+
     fn origin(self) -> (i32, i32) {
         match self {
             Self::Control(x, y, ..) | Self::Pointer(x, y) => (x, y),
@@ -64,14 +103,17 @@ impl Anchor {
         }
     }
 
-    fn rows(self, bounds: (i32, i32, i32, i32)) -> usize {
+    fn rows(self, bounds: (i32, i32, i32, i32), commands: bool) -> usize {
         let (_, sy, _, sh) = bounds;
         let (space, limit) = match self {
             Self::Control(_, y, ..) => {
                 // Keep the row that caused the popup readable on short displays.
                 let above = y - 4 - (sy + 6);
                 let below = sy + sh - 6 - self.below();
-                (above.max(below).min(sh - 20), 10)
+                (
+                    above.max(below).min(sh - 20),
+                    if commands { 20 } else { 10 },
+                )
             }
             Self::Pointer(..) => (sh - 20, 16),
         };
@@ -177,20 +219,24 @@ pub(crate) fn show(
     items: Vec<Item>,
     current: Option<usize>,
     colors: &Colors,
-    on_select: impl FnMut(usize) + 'static,
+    mut on_select: impl FnMut(usize) + 'static,
 ) {
-    show_focused(anchor, items, current, current, colors, on_select);
+    show_focused(anchor, items, current, current, colors, move |pick| {
+        if let Some(index) = pick {
+            on_select(index);
+        }
+    });
 }
 
 // A keyboard menu has an initial highlight even when none of its commands
 // represents a persistent choice. Keep that separate from the checkmark.
-pub(super) fn show_focused(
+pub(crate) fn show_focused(
     anchor: Anchor,
     items: Vec<Item>,
     current: Option<usize>,
     initial: Option<usize>,
     colors: &Colors,
-    mut on_select: impl FnMut(usize) + 'static,
+    mut on_select: impl FnMut(Option<usize>) + 'static,
 ) {
     if items.is_empty() || app::grab().is_some() {
         return;
@@ -206,17 +252,24 @@ pub(super) fn show_focused(
     let widest = items
         .iter()
         .map(|item| {
-            let shortcut = shortcut_width(item.shortcut);
+            let shortcut = if item.navigation == Some(Key::Right) {
+                16
+            } else {
+                shortcut_width(item.shortcut)
+            };
             d::set_font(Font::Helvetica, 13);
             d::width(&item.title).ceil() as i32 + shortcut + i32::from(shortcut > 0) * 9
         })
         .max()
         .unwrap_or(0);
-    let w = (widest + 53)
+    let w = (widest + 66)
         .max(min_width)
         .clamp(132, (sw - 16).clamp(132, 510));
     let count = items.len();
-    let view = count.min(anchor.rows(bounds));
+    // Menus can show whole groups when there is room. Keep large value
+    // pickers compact next to their fields.
+    let commands = items.iter().any(|item| item.navigation.is_some());
+    let view = count.min(anchor.rows(bounds, commands));
     let h = view as i32 * ROW + PAD * 2;
     let (x, y) = anchor.position(bounds, w, h);
     let mut previous_focus = app::focus();
@@ -281,19 +334,29 @@ pub(super) fn show_focused(
                     false,
                 );
             }
-            let shortcut = draw_shortcut(
-                entry.shortcut,
-                left + w - 13 - i32::from(count > view) * 6,
-                y + ROW / 2,
-                p,
-            );
+            let right = left + w - 13 - i32::from(count > view) * 6;
+            let shortcut = if entry.navigation == Some(Key::Right) {
+                Control::Right.draw(
+                    (right - 7, y + ROW / 2),
+                    Size::Small,
+                    p.theme,
+                    if active { color } else { p.muted },
+                    false,
+                );
+                16
+            } else {
+                draw_shortcut(entry.shortcut, right, y + ROW / 2, p)
+            };
             d::set_font(Font::Helvetica, 13);
             d::set_draw_color(color);
+            let available =
+                (w - 48 - shortcut - i32::from(count > view) * 6 - i32::from(shortcut > 0) * 9)
+                    .max(1);
             d::draw_text2(
-                &entry.title,
+                &title_prefix(&entry.title, available),
                 left + 35,
                 y,
-                w - 49 - shortcut,
+                available,
                 ROW,
                 Align::Inside | Align::Left | Align::Clip,
             );
@@ -314,9 +377,12 @@ pub(super) fn show_focused(
         entrance.set(0);
         if let Some(label) = crate::editor::visual_qa::native::take_menu_item() {
             app::delete_widget(surface);
-            if let Some(index) = items.iter().position(|item| item.title == label) {
+            if label.is_empty() {
+                eprintln!("Dismissed the inactive menu");
+                on_select(None);
+            } else if let Some(index) = items.iter().position(|item| item.title == label) {
                 eprintln!("Selected {label} from the inactive menu");
-                on_select(index);
+                on_select(Some(index));
             } else {
                 eprintln!(
                     "No {label} item among {:?}",
@@ -345,7 +411,7 @@ pub(super) fn show_focused(
         {
             let _ = widget.take_focus();
         }
-        on_select(result.take().unwrap_or(usize::MAX));
+        on_select(result.take());
     });
     popup.super_handle_first(false);
     let mut track = None;
@@ -429,6 +495,8 @@ pub(super) fn show_focused(
                 }
                 if matches!(key, Key::Enter | Key::KPEnter) {
                     chosen = position;
+                } else if let Some(row) = travel(&items, key, position) {
+                    chosen = Some(row);
                 } else if let Some(row) = navigate(key, position, top.get(), count, view) {
                     prefix = TypeAhead::default();
                     focus.set(Some(row));
@@ -477,7 +545,7 @@ pub(super) fn show_focused(
             } else {
                 (start.elapsed().as_secs_f32() / 0.11).min(1.)
             };
-            let y = (4. * (1. - progress).powi(2)).round() as i32;
+            let y = (4. * (1. - crate::motion::spring(progress))).round() as i32;
             if entrance.replace(y) != y {
                 surface.redraw()
             }
@@ -624,6 +692,7 @@ pub(crate) fn code_menu(
             if control.was_deleted() || control.take_focus().is_err() {
                 return;
             }
+            let Some(index) = index else { return };
             if index < count {
                 extra(index);
                 return;
@@ -682,7 +751,7 @@ mod tests {
             for offset in [6, sh / 2, sh - 30] {
                 let row = sy + offset;
                 let anchor = Anchor::Control(sx + sw - 12, row, 196, 20);
-                let rows = anchor.rows(bounds);
+                let rows = anchor.rows(bounds, false);
                 let height = rows as i32 * ROW + PAD * 2;
                 let (left, top) = anchor.position(bounds, 310, height);
                 assert!((1..=10).contains(&rows));
@@ -691,6 +760,29 @@ mod tests {
                 assert!(top >= row + 24 || top + height <= row - 4);
             }
         }
+    }
+
+    #[test]
+    fn desktop_menus_fit_complete_groups_without_hiding_the_control() {
+        let anchor = Anchor::Control(40, 8, 68, 28);
+        assert_eq!(anchor.rows((0, 0, 1280, 900), true), 20);
+        assert_eq!(anchor.rows((0, 0, 1280, 900), false), 10);
+        let rows = anchor.rows((0, 0, 750, 360), true);
+        assert!(rows < 12 && rows as i32 * ROW + 2 * PAD + anchor.below() <= 354);
+    }
+
+    #[test]
+    fn submenu_keys_only_open_navigation_rows() {
+        let items = [
+            Item::back("Edit"),
+            Item::option("Save".into()),
+            Item::option("More".into()).submenu(),
+        ];
+        assert_eq!(travel(&items, Key::Left, None), Some(0));
+        assert_eq!(travel(&items, Key::Left, Some(2)), Some(0));
+        assert_eq!(travel(&items, Key::Right, Some(2)), Some(2));
+        assert_eq!(travel(&items, Key::Right, Some(1)), None);
+        assert_eq!(travel(&items[1..], Key::Left, Some(0)), None);
     }
 
     #[test]

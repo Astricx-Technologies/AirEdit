@@ -153,7 +153,7 @@ impl Run {
                 }
                 editor.document().buffer.replace(0..0, "keep ");
             }
-            _ => {
+            3 => {
                 if editor.document().buffer.text() != "keep focus"
                     || files::load(&alpha, None)?.text.as_str() != THIRD
                     || history::versions(&history, &alpha)?.len() != 1
@@ -166,6 +166,37 @@ impl Run {
                 eprintln!(
                     "PASS Save As, pending close, queued history, private export and scratchpad return"
                 );
+                for i in 0..3 {
+                    let path = root.join(format!("batch-{i}.txt"));
+                    fs::write(&path, "old")?;
+                    let id = editor.next_id();
+                    let doc = Document::loaded(id, files::load(&path, None)?);
+                    doc.buffer.replace(0..3, "saved");
+                    editor.documents.push(doc);
+                }
+                editor.refresh_tabs();
+                editor.save_all();
+            }
+            _ => {
+                for i in 0..3 {
+                    if fs::read_to_string(root.join(format!("batch-{i}.txt")))? != "saved" {
+                        return Err(io::Error::other("Save All skipped an eligible document"));
+                    }
+                }
+                let report = editor.document().buffer.text();
+                if !report.contains("Saved 3 files")
+                    || report.contains("hidden note")
+                    || !editor.documents.iter().any(|d| d.private && d.dirty())
+                    || !editor
+                        .documents
+                        .iter()
+                        .any(|d| d.dirty() && d.buffer.text() == "keep focus")
+                {
+                    return Err(io::Error::other(
+                        "Save All lost pending edits or reported the wrong outcome",
+                    ));
+                }
+                eprintln!("PASS Save All and unresolved tabs");
                 return Ok(true);
             }
         }

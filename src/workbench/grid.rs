@@ -7,6 +7,8 @@ use std::sync::{Arc, Weak};
 mod index;
 pub(crate) use index::Indexed;
 mod navigation;
+mod view;
+pub(crate) use view::{Projection, View};
 mod paste;
 pub(crate) use paste::Prepared;
 
@@ -24,9 +26,43 @@ pub(crate) fn is_delimited(path: &std::path::Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("csv") || e.eq_ignore_ascii_case("tsv"))
 }
 
+const SEPARATORS: [(u8, &str); 4] = [
+    (b',', "Comma"),
+    (b'\t', "Tab"),
+    (b';', "Semicolon"),
+    (b'|', "Pipe"),
+];
+
+pub(crate) fn detect_separator(name: &str, sample: &str) -> u8 {
+    if name.to_ascii_lowercase().ends_with(".tsv") {
+        return b'\t';
+    }
+    // Only infer an alternate delimiter on an unambiguous first record.
+    let mut quoted = false;
+    let mut found = None;
+    for b in sample.bytes() {
+        match b {
+            b'"' => quoted = !quoted,
+            b'\n' | b'\r' if !quoted => break,
+            b',' | b'\t' | b';' | b'|' if !quoted => {
+                if let Some(old) = found
+                    && old != b
+                    && !(old == b';' && b == b',')
+                {
+                    return b',';
+                }
+                found.get_or_insert(b);
+            }
+            _ => {}
+        }
+    }
+    found.unwrap_or(b',')
+}
+
 struct Sheet {
     text: String,
     rows: Vec<u32>,
+    order: Option<Vec<u32>>,
     starts: Vec<u32>,
     columns: usize,
     separator: u8,
@@ -67,14 +103,33 @@ impl Sheet {
         Ok(Self {
             text,
             rows,
+            order: None,
             starts,
             columns,
             separator,
         })
     }
 
+    fn header(&self, c: i32, named: bool) -> String {
+        if named && let Some(span) = self.range(0, c) {
+            let raw = &self.text[span];
+            let name = raw
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .unwrap_or(raw)
+                .chars()
+                .take(120)
+                .collect::<String>()
+                .replace("\"\"", "\"")
+                .replace(['\r', '\n', '\t'], " ");
+            if !name.trim().is_empty() {
+                return format!("{} · {}", c + 1, name.trim());
+            }
+        }
+        format!("Column {}", c + 1)
+    }
     fn index(&self, row: i32, col: i32) -> Option<usize> {
-        let r = usize::try_from(row).ok()?;
+        let r = self.source_row(row)?;
         let i = *self.rows.get(r)? as usize + usize::try_from(col).ok()?;
         let end = self
             .rows
@@ -102,7 +157,7 @@ impl Sheet {
             || left < 0
             || bottom < top
             || right < left
-            || bottom as usize >= self.rows.len()
+            || bottom as usize >= self.visible_rows()
             || right >= MAX_COLUMNS as i32
         {
             return Err("Select cells to copy.");
@@ -174,6 +229,12 @@ impl Sheet {
 }
 pub struct Grid {
     pub source: u64,
+    separator: u8,
+    headers: Button,
+    view_button: Button,
+    frozen: Rc<std::cell::Cell<Option<i32>>>,
+    projection: Option<Arc<()>>,
+    delimiter: Button,
     pub revision: Option<u64>,
     sheet: Rc<RefCell<Arc<Sheet>>>,
     pending: Weak<()>,
@@ -184,6 +245,19 @@ pub struct Grid {
     cursor: navigation::Cursor,
 }
 impl Grid {
+    pub fn change_separator(&mut self, sep: u8) -> bool {
+        if self.indexing.is_some() || self.separator == sep {
+            return false;
+        }
+        let Some((_, label)) = SEPARATORS.iter().find(|(byte, _)| *byte == sep) else {
+            return false;
+        };
+        self.separator = sep;
+        self.delimiter.set_label(label);
+        self.revision = None;
+        self.pending = Weak::new();
+        true
+    }
     pub fn focus(&mut self) {
         let _ = self.table.take_focus();
     }
@@ -199,7 +273,7 @@ impl Grid {
         self.table.as_base_widget()
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn focused_cell(&self, source_revision: u64) -> Option<(usize, String)> {
         if !self.table.has_focus() || !crate::editor::focus::in_focus_order(&self.table) {
             return None;
@@ -221,6 +295,16 @@ impl Grid {
             )
         };
         let sheet = self.sheet.borrow();
+        let original = if sheet.order.is_some() {
+            format!("source row {}, ", sheet.source_row(r)? + 1)
+        } else {
+            String::new()
+        };
+        let header = if self.headers.value() {
+            format!("{}, ", sheet.header(c, true))
+        } else {
+            String::new()
+        };
         let text = sheet.range(r, c).map_or_else(
             || "missing cell".into(),
             |span| {
@@ -240,7 +324,7 @@ impl Grid {
         Some((
             id,
             format!(
-                "{kind} table, {range}row {} of {rows}, column {} of {cols}, {text}",
+                "{kind} table, {range}row {} of {rows}, column {} of {cols}, {original}{header}{text}",
                 r + 1,
                 c + 1
             ),
@@ -253,6 +337,20 @@ impl Grid {
             .navigate(&mut self.table.clone(), key, shift, primary)
     }
 
+    #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+    pub(crate) fn qa_open_view_menu(&self) {
+        self.view_button.clone().do_callback();
+    }
+
+    #[cfg(feature = "desktop-qa")]
+    pub(crate) fn qa_projecting(&self) -> bool {
+        self.projection.is_some()
+    }
+    #[cfg(feature = "desktop-qa")]
+    pub(crate) fn qa_pin_headers(&mut self) {
+        self.headers.set_value(true);
+        self.headers.do_callback();
+    }
     pub(crate) fn qa_table(&self) -> Table {
         self.table.clone()
     }
@@ -260,14 +358,39 @@ impl Grid {
         (
             self.table.rows(),
             self.table.cols(),
-            if self.sheet.borrow().separator == b',' {
-                "CSV"
-            } else {
-                "TSV"
+            match self.separator {
+                b',' => "CSV",
+                b'\t' => "TSV",
+                b';' => "Semicolon",
+                _ => "Pipe",
             },
         )
     }
+    // Measure the original row IDs, including in filtered views. The largest
+    // numeric value isn't always the widest in a proportional system font.
+    fn fit_row_numbers(&mut self, count: usize) {
+        d::set_font(Font::Helvetica, 13);
+        let digits = count.max(1).ilog10() + 1;
+        let widest = (b'0'..=b'9')
+            .map(|n| {
+                let sample = (n as char).to_string().repeat(digits as usize);
+                d::width(&sample).ceil() as i32
+            })
+            .max()
+            .unwrap_or_default();
+        let extra = self
+            .frozen
+            .get()
+            .map_or(0, |col| self.table.col_width(col).clamp(90, 240));
+        let target = (widest + 20).max(58) + extra;
+        if self.table.row_header_width() != target {
+            self.table.set_row_header_width(target);
+        }
+    }
+
     fn install(&mut self, sheet: Sheet, revision: u64) {
+        self.projection = None;
+        self.view_button.set_label("View");
         let cols = sheet.columns as i32;
         let rows = sheet.rows.len() as i32;
         // A field edit has identical table dimensions. Retain column widths,
@@ -282,11 +405,10 @@ impl Grid {
                 self.table.set_col_width(col, 166.max(header));
             }
         }
+        self.frozen
+            .set(self.frozen.get().filter(|&col| (0..cols).contains(&col)));
+        self.fit_row_numbers(sheet.rows.len());
         if rows != self.table.rows() {
-            // Measure at index time, never for individual cells during scroll.
-            d::set_font(Font::Helvetica, 13);
-            let digits = d::width(&rows.to_string()).ceil() as i32;
-            self.table.set_row_header_width((digits + 20).max(58));
             self.table.set_rows(rows);
             self.table.set_row_height_all(27);
         }
@@ -370,6 +492,7 @@ pub fn create(
     id: u64,
     source: u64,
     sep: u8,
+    read_only: bool,
 ) -> (Page, Grid) {
     let (mut group, mut paper) = start(window);
     surface(&mut paper, colors);
@@ -402,6 +525,24 @@ pub fn create(
         ),
         colors,
     );
+    if read_only {
+        edit.deactivate();
+        paste.deactivate();
+        hint.set_label("Read-only · Copy cells or return to Source");
+    }
+    let mut headers = button("Headers", Some(Control::Pin), ButtonLook::Quiet, colors);
+    headers.set_type(fltk::button::ButtonType::Toggle);
+    headers.set_tooltip("Pin first row as column names · Row 1 stays in the source");
+    let mut delimiter = button(
+        SEPARATORS.iter().find(|(b, _)| *b == sep).unwrap().1,
+        Some(Control::Down),
+        ButtonLook::Quiet,
+        colors,
+    );
+    delimiter.set_tooltip("Choose the column separator without changing the source");
+    let mut view_button = button("View", Some(Control::Sort), ButtonLook::Quiet, colors);
+    view_button.set_tooltip("Sort, filter or freeze the selected column");
+    let frozen = Rc::new(std::cell::Cell::new(None));
     let mut cells = table();
     cells.set_row_header(true);
     cells.set_row_header_width(58);
@@ -417,7 +558,18 @@ pub fn create(
         let (r, c) = edit_cursor.active(&selected);
         sender.send(Message::EditCell(id, r, c));
     });
+    let mut repaint = cells.clone();
+    headers.set_callback(move |_| {
+        sender.send(Message::TableView(id, View::Reset));
+        repaint.redraw()
+    });
     let state = Grid {
+        headers: headers.clone(),
+        frozen: frozen.clone(),
+        view_button: view_button.clone(),
+        projection: None,
+        delimiter: delimiter.clone(),
+        separator: sep,
         source,
         revision: None,
         pending: Weak::new(),
@@ -427,12 +579,114 @@ pub fn create(
         sheet: Rc::new(RefCell::new(Arc::new(Sheet {
             text: String::new(),
             rows: vec![],
+            order: None,
             starts: vec![],
             columns: 0,
             separator: sep,
         }))),
         table: cells.clone(),
         cursor: cursor.clone(),
+    };
+    let menu_palette = colors.clone();
+    let is_frozen = frozen.clone();
+    view_button.set_callback(move |b| {
+        use ui::popup::{self, Anchor, Item};
+        let views = [
+            (View::Ascending, "Sort ascending"),
+            (View::Descending, "Sort descending"),
+            (View::Filter, "Filter column…"),
+            (
+                View::Freeze,
+                if is_frozen.get().is_some() {
+                    "Unfreeze column"
+                } else {
+                    "Freeze column"
+                },
+            ),
+            (View::Reset, "Show source order"),
+        ];
+        let Some(anchor) = Anchor::for_widget(b) else {
+            return;
+        };
+        popup::show(
+            anchor,
+            views
+                .iter()
+                .map(|(view, s)| {
+                    let icon = match view {
+                        View::Ascending => Control::Up,
+                        View::Descending => Control::Down,
+                        View::Filter => Control::Search,
+                        View::Freeze => Control::Pin,
+                        View::Reset => Control::Reload,
+                    };
+                    let item = Item::command(s, icon);
+                    if matches!(view, View::Filter | View::Reset) {
+                        item.section()
+                    } else {
+                        item
+                    }
+                })
+                .collect(),
+            None,
+            &menu_palette,
+            move |i| sender.send(Message::TableView(id, views[i].0)),
+        );
+    });
+    let menu_colors = colors.clone();
+    let menu_source = state.sheet.clone();
+    delimiter.set_callback(move |b| {
+        use ui::popup::{self, Anchor, Item};
+        let active = SEPARATORS.iter().position(|(_, label)| *label == b.label());
+        let sample: String = menu_source
+            .borrow()
+            .text
+            .chars()
+            .take(512)
+            .take_while(|ch| !matches!(ch, '\r' | '\n'))
+            .collect();
+        let items = SEPARATORS
+            .iter()
+            .map(|(sep, label)| {
+                let preview = rows(&sample, *sep, MAX_COLUMNS)
+                    .ok()
+                    .and_then(|v| v.into_iter().next())
+                    .map(|(_, _, _, cols)| {
+                        cols.iter()
+                            .take(3)
+                            .map(|r| value(&sample, r).chars().take(14).collect::<String>())
+                            .collect::<Vec<_>>()
+                            .join("  │  ")
+                    })
+                    .unwrap_or_default();
+                Item::option(if preview.is_empty() {
+                    label.to_string()
+                } else {
+                    format!("{label}    {preview}")
+                })
+            })
+            .collect();
+        let Some(anchor) = Anchor::for_widget(b) else {
+            return;
+        };
+        popup::show(anchor, items, active, &menu_colors, move |i| {
+            sender.send(Message::SetDelimiter(id, SEPARATORS[i].0))
+        });
+    });
+    let pinned = state.headers.clone();
+    let feedback = crate::motion::Feedback::default();
+    let animation = feedback.clone();
+    let highlight = cursor.clone();
+    let play = move |table: &Table| {
+        let highlight = highlight.clone();
+        feedback.play(table, move |t| {
+            let (r, c) = highlight.active(t);
+            if let Some((x, y, w, h)) = t.find_cell(TableContext::Cell, r, c)
+                && let Some(mut window) = t.window()
+            {
+                window.set_damage_area(fltk::enums::Damage::All, x, y, w, h);
+            }
+        });
     };
     let drawing = cursor.clone();
     let sheet = state.sheet.clone();
@@ -459,8 +713,22 @@ pub fn create(
                     })
                     .unwrap_or_default()
             }
-            TableContext::RowHeader => format!("{}", r + 1),
-            TableContext::ColHeader => format!("Column {}", c + 1),
+            TableContext::RowHeader => {
+                let s = sheet.borrow();
+                let n = s.source_row(r).unwrap_or_default() + 1;
+                if let Some(col) = frozen.get()
+                    && let Some(range) = s.range(r, col)
+                {
+                    let raw = s.text[range].chars().take(120).collect::<String>();
+                    format!(
+                        "{n}   {}",
+                        raw.trim_matches('"').replace(['\r', '\n', '\t'], " ")
+                    )
+                } else {
+                    n.to_string()
+                }
+            }
+            TableContext::ColHeader => sheet.borrow().header(c, pinned.value()),
             _ => return,
         };
         let selected = cell && table.is_selected(r, c);
@@ -468,7 +736,10 @@ pub fn create(
         let header = (ctx == TableContext::RowHeader && (top..=bottom).contains(&r))
             || (ctx == TableContext::ColHeader && (left..=right).contains(&c));
         d::push_clip(x, y, w, h);
-        let background = if selected {
+        let active = selected && (r, c) == drawing.active(table);
+        let background = if active {
+            Color::color_average(p.focus, p.paper, 0.5 + 0.5 * animation.progress())
+        } else if selected {
             p.focus
         } else if cell {
             p.paper
@@ -497,7 +768,7 @@ pub fn create(
         );
         if selected {
             d::set_draw_color(appearance::legible(p.accent, p.focus));
-            if (r, c) == drawing.active(table) {
+            if active {
                 d::draw_rect(x, y, w, h);
                 if appearance::focused(table) {
                     d::draw_rect(x + 1, y + 1, w - 2, h - 2);
@@ -527,6 +798,9 @@ pub fn create(
         }
         if event == Event::Push {
             cursor.clear();
+            if matches!(table.cursor2rowcol(), Some((TableContext::Cell, ..))) {
+                play(table);
+            }
         }
         if matches!(event, Event::Focus | Event::Unfocus) {
             table.redraw();
@@ -544,6 +818,7 @@ pub fn create(
             if !app::is_event_alt()
                 && cursor.navigate(table, app::event_key(), app::is_event_shift(), primary)
             {
+                play(table);
                 return true;
             }
             if primary && !app::is_event_alt() && !app::is_event_shift() {
@@ -598,18 +873,25 @@ pub fn create(
                 let p = colors.get();
                 paper.resize(x, y, w, h);
                 let mut left = x + 8;
-                for (widget, width) in [(&mut edit, 93), (&mut copy, 78), (&mut paste, 80)] {
-                    let width = if w < 388 { 32 } else { width };
+                for (widget, width) in [
+                    (&mut edit, 93),
+                    (&mut copy, 78),
+                    (&mut paste, 80),
+                    (&mut headers, 96),
+                    (&mut delimiter, 114),
+                    (&mut view_button, 92),
+                ] {
+                    let width = if w < 690 { 32 } else { width };
                     widget.resize(left, y + 5, width, 28);
                     left += width + 2;
                 }
-                if w >= 632 {
-                    hint.resize(left + 14, y + 1, w - 397, 36);
+                if w >= 970 {
+                    hint.resize(left + 14, y + 1, w - 704, 36);
                     hint.show();
                 } else {
                     hint.hide();
                 }
-                let width = if w < 388 { 32 } else { 92 };
+                let width = if w < 690 { 32 } else { 92 };
                 source_button.resize(x + w - width - 9, y + 5, width, 28);
                 cells.resize(x, y + 38, w, (h - 38).max(1));
                 cells.set_color(p.paper);
@@ -622,6 +904,21 @@ pub fn create(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn named_headers_preserve_duplicate_empty_quoted_and_headerless_data() {
+        let text = "\"Unit;Price\";ID;ID; ;\"A\"\"B\"\n3,50;001;002;;a\n";
+        assert_eq!(detect_separator("example.csv", text), b';');
+        let sheet = Sheet::parse(text.into(), b';').unwrap();
+        assert_eq!(sheet.header(0, true), "1 · Unit;Price");
+        assert_eq!(sheet.header(1, true), "2 · ID");
+        assert_eq!(sheet.header(2, true), "3 · ID");
+        assert_eq!(sheet.header(3, true), "Column 4");
+        assert_eq!(sheet.header(4, true), "5 · A\"B");
+        assert_eq!(sheet.header(0, false), "Column 1");
+        assert_eq!(&sheet.text[sheet.range(1, 1).unwrap()], "001");
+        assert_eq!(detect_separator("a.tsv", "x|y"), b'\t');
+        assert_eq!(detect_separator("a.csv", "\"a,b\"|id"), b'|');
+    }
     #[test]
     fn compact_offsets_match_quoted_unicode_ragged_and_empty_fields() {
         for (input, sep) in [

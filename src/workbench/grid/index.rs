@@ -30,7 +30,7 @@ impl Grid {
                 revision,
             );
         }
-        let separator = self.sheet.borrow().separator;
+        let separator = self.separator;
         let snapshot = buffer.text();
         if snapshot.len() <= 1 << 20 {
             return self.finish_parse(Sheet::parse(snapshot, separator), revision);
