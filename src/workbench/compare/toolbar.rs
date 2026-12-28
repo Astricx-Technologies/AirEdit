@@ -248,8 +248,14 @@ impl KeyRow {
             28
         };
         let space = width - margins - rules;
-        let detail_below = space < count * 92 + 174;
-        let fields = if detail_below { space } else { space - 174 };
+        // Both transfer directions include the destination and the old and new values.
+        let detail_width = 472;
+        let detail_below = space < count * 92 + detail_width;
+        let fields = if detail_below {
+            space
+        } else {
+            space - detail_width
+        };
         Self {
             height: if detail_below { 68 } else { 44 },
             field: (fields / count).clamp(1, 164),
@@ -326,10 +332,11 @@ mod tests {
                 }
                 assert!(row.field >= 72);
                 let remaining = width - (end + row.rules + 8);
-                assert!(remaining >= if row.detail_below { 12 } else { 186 });
+                assert!(remaining >= if row.detail_below { 12 } else { 484 });
             }
         }
         assert!(KeyRow::fit(596, true).detail_below);
-        assert!(!KeyRow::fit(790, true).detail_below);
+        assert!(KeyRow::fit(790, true).detail_below);
+        assert!(!KeyRow::fit(1180, true).detail_below);
     }
 }

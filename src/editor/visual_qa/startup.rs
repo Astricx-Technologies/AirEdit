@@ -807,6 +807,14 @@ impl Run {
         {
             return Err("Expected the isolated editor and its original insertion point".into());
         }
+        if self.state == "startup-restored" {
+            let caption = editor.ui.window.label();
+            let notice = editor.ui.qa_notice();
+            if caption != "• Notes.txt - AirEdit" || notice != "Draft recovered · Unsaved" {
+                return Err(format!("Recovery caption {caption:?}, notice {notice:?}"));
+            }
+            eprintln!("PASS caption and recovered draft notice before first edit");
+        }
         crate::startup_mark("editable buffer");
         native::log_peak_rss("ready");
         if self.state == "startup-footprint" {

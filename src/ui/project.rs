@@ -218,7 +218,10 @@ impl Project {
                 return;
             };
             let entries = [
+                ("Open File…", Control::Document, Action::Open),
                 ("Open Recent…", Control::History, Action::OpenRecent),
+                ("Save", Control::Save, Action::Save),
+                ("Save As…", Control::Save, Action::SaveAs),
                 ("Open Folder…", Control::OpenFolder, Action::OpenFolder),
                 ("Close Folder", Control::Close, Action::CloseFolder),
             ];
@@ -851,6 +854,10 @@ impl Project {
     }
 
     pub fn inset(&self, width: i32) -> i32 {
+        // Preserve the open state and preferred width when unsnapping.
+        if width < 774 {
+            return 0;
+        }
         // Keep the filter attached to the window from the first animation
         // frame so immediately typed keys cannot reach the document.
         ((self.width.limit(width) as f32 * self.slide.fraction).round() as i32)

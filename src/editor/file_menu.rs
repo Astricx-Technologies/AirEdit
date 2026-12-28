@@ -68,6 +68,19 @@ impl Editor {
             Item::command("Copy Path", Control::Copy).section(),
             Message::CopyPath(path.to_owned()),
         ));
+        rows.push((
+            Item::command(
+                if cfg!(windows) {
+                    "Show in File Explorer"
+                } else if cfg!(target_os = "macos") {
+                    "Reveal in Finder"
+                } else {
+                    "Open Containing Folder"
+                },
+                Control::OpenFolder,
+            ),
+            Message::RevealPath(path.to_owned()),
+        ));
         if let Some(relative) = self
             .root
             .as_ref()
@@ -260,4 +273,170 @@ fn comparison_label_disambiguates_nearby_folders_and_keeps_control_characters_ou
         source_label(Path::new("/private/older\nplan.java"), target),
         "older plan.java"
     );
+}
+
+pub(super) fn display_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    #[cfg(windows)]
+    if let Some(friendly) = ordinary_windows_path(&text) {
+        return friendly;
+    }
+    text.into_owned()
+}
+
+#[cfg(any(windows, test))]
+fn ordinary_windows_path(path: &str) -> Option<String> {
+    let raw = path.strip_prefix(r"\\?\")?;
+    let (ordinary, components) = if let Some(unc) = raw.strip_prefix(r"UNC\") {
+        if unc
+            .split('\\')
+            .take(2)
+            .filter(|part| !part.is_empty())
+            .count()
+            < 2
+        {
+            return None;
+        }
+        (format!(r"\\{unc}"), unc)
+    } else if raw.as_bytes().first()?.is_ascii_alphabetic() && raw.get(1..3) == Some(r":\") {
+        (raw.to_owned(), &raw[3..])
+    } else {
+        return None;
+    };
+    if ordinary.encode_utf16().count() >= 260 {
+        return None;
+    }
+    if components.is_empty() {
+        return Some(ordinary);
+    }
+    for part in components.split('\\') {
+        let stem = part.split('.').next()?.trim_end().to_ascii_uppercase();
+        if part.is_empty()
+            || part.ends_with(['.', ' '])
+            || part.contains(['/', ':', '*', '?', '"', '<', '>', '|'])
+            || part.chars().any(char::is_control)
+            || matches!(
+                stem.as_str(),
+                "CON" | "AUX" | "NUL" | "PRN" | "CONIN$" | "CONOUT$"
+            )
+            || stem
+                .strip_prefix("COM")
+                .or_else(|| stem.strip_prefix("LPT"))
+                .is_some_and(|n| n.chars().count() == 1 && "0123456789¹²³".contains(n))
+        {
+            return None;
+        }
+    }
+    Some(ordinary)
+}
+
+pub(super) fn reveal(path: &Path) -> std::io::Result<()> {
+    if !path.is_absolute() {
+        return Err(crate::files::invalid("Choose a saved file."));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "shell32")]
+        unsafe extern "system" {
+            fn SHParseDisplayName(
+                path: *const u16,
+                ctx: *mut std::ffi::c_void,
+                pidl: *mut *mut std::ffi::c_void,
+                attrs: u32,
+                out: *mut u32,
+            ) -> i32;
+            fn SHOpenFolderAndSelectItems(
+                pidl: *const std::ffi::c_void,
+                count: u32,
+                children: *const *const std::ffi::c_void,
+                flags: u32,
+            ) -> i32;
+        }
+        #[link(name = "ole32")]
+        unsafe extern "system" {
+            fn CoInitializeEx(reserved: *mut std::ffi::c_void, mode: u32) -> i32;
+            fn CoUninitialize();
+            fn CoTaskMemFree(block: *mut std::ffi::c_void);
+        }
+        // Balance both S_OK and S_FALSE, without uninitializing an
+        // apartment owned by FLTK or an accessibility client.
+        struct Apartment;
+        impl Drop for Apartment {
+            fn drop(&mut self) {
+                unsafe {
+                    CoUninitialize();
+                }
+            }
+        }
+        let init = unsafe { CoInitializeEx(std::ptr::null_mut(), 2) };
+        let _apartment = if init >= 0 { Some(Apartment) } else { None };
+        if init < 0 && init as u32 != 0x80010106 {
+            // RPC_E_CHANGED_MODE
+            return Err(std::io::Error::from_raw_os_error(init));
+        }
+        let mut item = std::ptr::null_mut();
+        let display = display_path(path);
+        let name: Vec<_> = std::ffi::OsStr::new(&display)
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        // Let the shell parse one absolute path, without command-line switches.
+        unsafe {
+            let status = SHParseDisplayName(
+                name.as_ptr(),
+                std::ptr::null_mut(),
+                &mut item,
+                0,
+                std::ptr::null_mut(),
+            );
+            if status < 0 || item.is_null() {
+                return Err(std::io::Error::from_raw_os_error(status));
+            }
+            let result = SHOpenFolderAndSelectItems(item, 0, std::ptr::null(), 0);
+            CoTaskMemFree(item);
+            if result < 0 {
+                return Err(std::io::Error::from_raw_os_error(result));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        #[cfg(target_os = "macos")]
+        let mut child = std::process::Command::new("/usr/bin/open")
+            .arg("-R")
+            .arg(path)
+            .spawn()?;
+        #[cfg(not(target_os = "macos"))]
+        let mut child = std::process::Command::new("xdg-open")
+            .arg(path.parent().unwrap_or(path))
+            .spawn()?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+    Ok(())
+}
+
+#[test]
+fn shell_paths_preserve_verbatim_semantics_when_necessary() {
+    assert_eq!(ordinary_windows_path(r"\\?\C:\").as_deref(), Some(r"C:\"));
+    assert_eq!(
+        ordinary_windows_path(r"\\?\C:\My Files\order.csv").as_deref(),
+        Some(r"C:\My Files\order.csv")
+    );
+    assert_eq!(
+        ordinary_windows_path(r"\\?\UNC\host\share\file").as_deref(),
+        Some(r"\\host\share\file")
+    );
+    for path in [
+        r"\\?\GLOBALROOT\Device\a",
+        r"\\?\D:\CON.txt",
+        r"\\?\C:\a.\b",
+        r"\\?\C:\a \b",
+        r"\\?\C:\..\file",
+    ] {
+        assert!(ordinary_windows_path(path).is_none());
+    }
+    assert!(ordinary_windows_path(&format!(r"\\?\C:\{}", "a".repeat(257))).is_none());
 }

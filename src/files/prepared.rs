@@ -113,7 +113,7 @@ impl Prepared {
     }
 
     pub(super) fn read(
-        file: &mut File,
+        file: &mut impl Read,
         size: usize,
         decoder: Decoder,
         offset: usize,

@@ -429,9 +429,13 @@ impl Editor {
         let key = (self.ui.find.value(), self.find.options);
         if self.large_state.query.as_ref() != Some(&key) {
             self.reset_large_find();
-            let status = if key.0.is_empty() { "" } else { "Press Enter" };
+            let status = if key.0.is_empty() {
+                String::new()
+            } else {
+                format!("Press {}", crate::actions::shortcuts::ENTER)
+            };
             self.ui
-                .set_find_status(status, key.1.case_sensitive, key.1.regex, false);
+                .set_find_status(&status, key.1.case_sensitive, key.1.regex, false);
             self.paint_editor();
         }
     }

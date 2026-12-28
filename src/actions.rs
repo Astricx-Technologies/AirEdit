@@ -6,6 +6,9 @@ use crate::{
 };
 #[cfg(target_os = "macos")]
 pub(crate) mod menu;
+#[cfg(not(target_os = "macos"))]
+#[path = "actions/menu/layout.rs"]
+pub(crate) mod menu_layout;
 pub(crate) mod shortcuts;
 pub(crate) use shortcuts::shortcut;
 use std::{io, path::PathBuf};
@@ -203,6 +206,7 @@ pub enum Action {
     CheckUpdates,
     ToggleUpdates,
     ToggleJsonRecovery,
+    ToggleQuitPrompt,
     IconLicenses,
     Theme(Theme),
     Profile(Profile),
@@ -448,6 +452,10 @@ impl Action {
         (Self::SelectLineEnding, "Change Line Endings…"),
         (Self::CheckUpdates, "Check for Updates…"),
         (Self::ToggleUpdates, "Toggle Daily Update Checks"),
+        (
+            Self::ToggleQuitPrompt,
+            "Toggle Confirmation Before Quitting with Unsaved Changes",
+        ),
         (Self::ToggleJsonRecovery, "Toggle JSON Tools Input Recovery"),
         (Self::IconLicenses, "Third-party Icon Licenses…"),
     ];
@@ -571,6 +579,7 @@ pub enum Message {
     SelectComparison(Option<PathBuf>),
     FileTarget(PathBuf, FileIntent),
     CopyPath(PathBuf),
+    RevealPath(PathBuf),
     Do(Action),
     OpenPath(PathBuf),
     FullText(

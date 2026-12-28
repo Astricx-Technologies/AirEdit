@@ -7,6 +7,26 @@ use fltk::{
 };
 use std::sync::LazyLock;
 
+pub(crate) const ENTER: &str = if cfg!(target_os = "macos") {
+    "Return"
+} else {
+    "Enter"
+};
+pub(crate) const ESC: &str = "Esc";
+pub(crate) const SHIFT_ENTER: &str = if cfg!(target_os = "macos") {
+    "⇧Return"
+} else {
+    "Shift+Enter"
+};
+
+#[test]
+fn windows_print_preset_keeps_quick_open() {
+    let map = Keymap::new(false, Profile::Windows);
+    assert!(map.resolve(Shortcut::Ctrl | 'p') == Some(Action::Print));
+    assert!(map.resolve(Shortcut::Ctrl | Shortcut::Shift | 'o') == Some(Action::QuickOpen));
+    assert_eq!(map.hints(Action::QuickOpen).next(), Some("Ctrl+Shift+O"));
+}
+
 const MAC: bool = cfg!(target_os = "macos");
 const MODIFIERS: Shortcut = Shortcut::Ctrl
     .union(Shortcut::Meta)
@@ -30,10 +50,12 @@ struct Keymap(Vec<Binding>);
 impl Keymap {
     fn current(profile: Profile) -> &'static Self {
         static DEFAULT: LazyLock<Keymap> = LazyLock::new(|| Keymap::new(MAC, Profile::Native));
+        static WINDOWS: LazyLock<Keymap> = LazyLock::new(|| Keymap::new(MAC, Profile::Windows));
         static NOTEPAD: LazyLock<Keymap> = LazyLock::new(|| Keymap::new(MAC, Profile::Notepad));
         match profile {
             Profile::Native | Profile::Sublime => &DEFAULT,
             Profile::Notepad => &NOTEPAD,
+            Profile::Windows => &WINDOWS,
         }
     }
 
@@ -59,7 +81,14 @@ impl Keymap {
         bind(SaveAs, shift | 's');
         bind(Close, primary | 'w');
         bind(ReopenTab, shift | 't');
-        bind(QuickOpen, primary | 'p');
+        bind(
+            if profile == super::Profile::Windows && !mac {
+                Print
+            } else {
+                QuickOpen
+            },
+            primary | 'p',
+        );
         bind(FilterFiles, shift | 'e');
         bind(ToggleInspector, shift | 'i');
         bind(QuickOpen, shift | 'o');
@@ -175,7 +204,7 @@ fn label(keys: Shortcut, mac: bool) -> String {
         Key::F7 => label.push_str("F7"),
         Key::F8 => label.push_str("F8"),
         Key::Tab => label.push_str("Tab"),
-        Key::Escape => label.push_str("Esc"),
+        Key::Escape => label.push_str(ESC),
         key => label.push(
             key.to_char()
                 .expect("printable shortcut")

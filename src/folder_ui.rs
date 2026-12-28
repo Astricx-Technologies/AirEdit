@@ -671,11 +671,13 @@ impl View {
         }
         self.replace_mode = replace;
         self.mode.set_value(replace);
-        self.scan.set_tooltip(if replace {
-            "Preview replacements (Enter)"
+        let command = if replace {
+            "Preview replacements"
         } else {
-            "Find in files (Enter)"
-        });
+            "Find in files"
+        };
+        self.scan
+            .set_tooltip(&format!("{command} ({})", crate::actions::shortcuts::ENTER));
         self.scan
             .set_label(if replace { "Preview" } else { "Find" });
         self.title.set_label(if replace {

@@ -184,7 +184,7 @@ pub(crate) fn show(
 
 // A keyboard menu has an initial highlight even when none of its commands
 // represents a persistent choice. Keep that separate from the checkmark.
-fn show_focused(
+pub(super) fn show_focused(
     anchor: Anchor,
     items: Vec<Item>,
     current: Option<usize>,

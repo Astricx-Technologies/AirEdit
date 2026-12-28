@@ -86,6 +86,21 @@ impl Editor {
                 return;
             }
         }
+        // Ask only after the checkpoint succeeded and any unrecoverable
+        // tabs have had their normal Save / Discard / Cancel decision.
+        if checkpoint
+            && self.preferences.ask_before_quit.get()
+            && self.documents.iter().any(|doc| self.is_tab_dirty(doc) && self.in_session(doc))
+            && !self.ui.confirm_change(
+                "Quit with unsaved changes?",
+                "AirEdit will reopen your edits as local drafts. Your files on disk will stay unchanged. Cancel to save them first.",
+                "Keep Drafts and Quit",
+                false,
+            )
+        {
+            self.ui.notice("Quit cancelled · Save writes your edits to disk.");
+            return;
+        }
         self.ui.window.hide();
     }
 }

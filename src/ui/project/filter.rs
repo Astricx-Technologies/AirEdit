@@ -453,7 +453,7 @@ impl Project {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     pub(in crate::ui) fn focused_filter(&self) -> Option<(&Input, String)> {
         let input = &self.filter.field;
         if !self.visible || !input.has_focus() || !crate::editor::focus::in_focus_order(input) {

@@ -170,10 +170,20 @@ impl Job {
 }
 
 impl Destination {
-    fn write(self, len: usize, rx: mpsc::Receiver<io::Result<String>>) -> io::Result<Written> {
+    fn write(mut self, len: usize, rx: mpsc::Receiver<io::Result<String>>) -> io::Result<Written> {
         let mut base = (!matches!(self.kind, Kind::PrivateExport | Kind::JsonOutput)
             && len <= MERGE_BASE_BYTES)
             .then(|| String::with_capacity(len));
+        if self.history.is_some()
+            && let Some(stamp) = &self.expected
+        {
+            let now = DiskStamp::read(&self.path)?;
+            if now.as_ref() != Some(stamp)
+                && let Some(revised) = stamp.reconcile(&self.path, now.as_ref())?
+            {
+                self.expected = Some(revised);
+            }
+        }
         let history_failed = match (&self.history, &self.expected) {
             (Some((dir, encoding)), Some(stamp)) => {
                 crate::history::capture(dir, &self.path, stamp, *encoding).is_err()
@@ -502,7 +512,7 @@ impl Editor {
             Kind::PrivateExport => "Saved a copy · This tab is still private.",
             Kind::Note => "Scratchpad saved locally",
             Kind::Document if written.history_failed => "Saved · local history unavailable",
-            Kind::Document => "Saved",
+            Kind::Document => "Saved to file",
             Kind::JsonInput | Kind::JsonOutput => unreachable!("handled the tool export above"),
         });
         self.resume_after_save(id, job.after);

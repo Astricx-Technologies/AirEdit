@@ -9,6 +9,39 @@ use std::path::Path;
 pub(super) use crate::session::MAX_TABS;
 pub(super) const MAX_OPEN_BYTES: usize = 288 * 1024 * 1024;
 
+fn picker_directory<'a>(path: Option<&'a Path>, root: Option<&'a Path>) -> Option<&'a Path> {
+    path.and_then(Path::parent)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .or(root)
+}
+
+fn set_picker_directory(dialog: &mut FileDialog, path: Option<&Path>, root: Option<&Path>) {
+    if let Some(dir) = picker_directory(path, root) {
+        // File dialogs use shell syntax. Keep the canonical path for I/O.
+        #[cfg(windows)]
+        let dir = PathBuf::from(file_menu::display_path(dir));
+        let _ = dialog.set_directory(&dir);
+    }
+}
+
+fn suggested_name(path: Option<&Path>, name: &str, language: &str) -> String {
+    if let Some(file) = path.and_then(Path::file_name) {
+        return file.to_string_lossy().into_owned();
+    }
+    if name == "Untitled"
+        || name
+            .strip_prefix("Untitled ")
+            .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+    {
+        match crate::languages::named(language).and_then(|lang| lang.extensions.first()) {
+            Some(ext) => format!("{name}.{ext}"),
+            None => name.to_owned(),
+        }
+    } else {
+        name.to_owned()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Opening {
     remaining: usize,
@@ -118,9 +151,11 @@ impl Editor {
             FileDialogType::BrowseMultiFile
         });
         dialog.set_title("Open in AirEdit");
-        if let Some(root) = &self.root {
-            let _ = dialog.set_directory(root);
-        }
+        set_picker_directory(
+            &mut dialog,
+            self.document().path.as_deref(),
+            self.root.as_deref(),
+        );
         match dialog.try_show() {
             Ok(FileDialogAction::Success) => {
                 for path in dialog.filenames() {
@@ -919,7 +954,7 @@ impl Editor {
             "Save a Copy",false
         ){return false;}
         if !save_as && doc.path.is_some() && !doc.dirty() {
-            self.ui.notice("Saved");
+            self.ui.notice("No unsaved edits");
             return true;
         }
         let path = if save_as || doc.path.is_none() {
@@ -934,23 +969,15 @@ impl Editor {
                 "Save File"
             });
             dialog.set_option(FileDialogOptions::SaveAsConfirm | FileDialogOptions::NewFolder);
+            let name = suggested_name(doc.path.as_deref(), &doc.name, doc.language());
             dialog.set_preset_file(if output {
                 "output.json"
             } else if json.is_some() {
                 "input.json"
-            } else if doc.name.starts_with("Untitled") {
-                "Untitled.txt"
             } else {
-                &doc.name
+                &name
             });
-            if let Some(parent) = doc
-                .path
-                .as_deref()
-                .and_then(Path::parent)
-                .or(self.root.as_deref())
-            {
-                let _ = dialog.set_directory(&parent);
-            }
+            set_picker_directory(&mut dialog, doc.path.as_deref(), self.root.as_deref());
             match dialog.try_show() {
                 Ok(FileDialogAction::Success) => {
                     let path = dialog.filename();
@@ -1111,4 +1138,43 @@ impl Editor {
             self.move_cursor(position + text.len() as i32);
         }
     }
+}
+
+#[test]
+fn file_chooser_prefers_the_focused_files_directory() {
+    let root = Some(Path::new("work"));
+    assert_eq!(
+        picker_directory(Some(Path::new("outside/sub/a.rs")), root),
+        Some(Path::new("outside/sub"))
+    );
+    assert_eq!(picker_directory(None, root), root);
+    assert_eq!(picker_directory(Some(Path::new("a")), root), root);
+    assert_eq!(picker_directory(None, None), None);
+}
+
+#[test]
+fn save_as_preserves_real_names_and_distinguishes_new_drafts() {
+    for name in [
+        "Untitled.csv",
+        "Untitled orders.csv",
+        "Untitled",
+        "Untitled 2",
+    ] {
+        assert_eq!(
+            suggested_name(Some(Path::new(name)), "tab", "Plain Text"),
+            name
+        );
+    }
+    assert_eq!(
+        suggested_name(None, "Untitled 2", "Plain Text"),
+        "Untitled 2.txt"
+    );
+    assert_eq!(
+        suggested_name(None, "Untitled 2", "JSON"),
+        "Untitled 2.json"
+    );
+    assert_eq!(
+        suggested_name(None, "Untitled order.json", "Plain Text"),
+        "Untitled order.json"
+    );
 }

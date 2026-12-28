@@ -126,7 +126,7 @@ impl Project {
         Some(self.table.as_base_widget())
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     pub(crate) fn focused_file(&self) -> Option<(usize, String)> {
         if !self.visible || !self.table.visible_r() || !self.table.has_focus() {
             return None;

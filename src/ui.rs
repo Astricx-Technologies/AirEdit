@@ -1,6 +1,7 @@
 mod breadcrumbs;
 #[cfg(target_os = "macos")]
 pub(crate) mod composition;
+mod desktop_menu;
 mod editor_widget;
 mod footer;
 mod hints;
@@ -58,7 +59,16 @@ use std::{
     rc::Rc,
 };
 
-const PALETTE_HINTS: &str = "↑ ↓  Navigate         ↵  Select         Esc  Close";
+fn palette_hints() -> &'static str {
+    static HINTS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        format!(
+            "↑ ↓  Navigate         {}  Select         {}  Close",
+            actions::shortcuts::ENTER,
+            actions::shortcuts::ESC
+        )
+    });
+    &HINTS
+}
 const TABS: i32 = 36;
 const COMPACT_TABS: i32 = 32;
 const PATH_BAR: i32 = 30;
@@ -71,8 +81,8 @@ const SPLIT_RAIL: i32 = 7;
 pub(crate) const FOOTER: i32 = 28;
 const TAB_MIN: i32 = 116;
 const TAB_MAX: i32 = 248;
-const TAB_CLOSE_OFFSET: i32 = 27;
-const TAB_DIRTY_SPACE: i32 = 15;
+const TAB_CLOSE_OFFSET: i32 = 33;
+const TAB_DIRTY_SPACE: i32 = 20;
 const TAB_ELASTIC: i32 = 5;
 
 // One measurement for painting, overflow, and hit testing.
@@ -244,12 +254,14 @@ pub struct Ui {
     status: Frame,
     tool_status_width: Option<i32>,
     private_tab: bool,
+    recovered: bool,
     no_recovery: bool,
     transfer_hint: Option<TransferHint>,
     fold_hint: Option<FoldHint>,
     notice: Frame,
     update_notice: Button,
     chrome_buttons: Vec<Button>,
+    menus: desktop_menu::Menus,
     project: project::Project,
     dock_height: i32,
     workbench_active: bool,
@@ -260,6 +272,7 @@ pub struct Ui {
     tab_height: i32,
     indent_status: Button,
     wrap_status: Button,
+    footer_hint: Rc<Cell<Option<footer::Hint>>>,
     branch_name: String,
     indent_rules: Option<crate::indent::Indent>,
     slots: Vec<TabSlot>,
@@ -366,7 +379,7 @@ impl Ui {
             .expect("bundled AirEdit app icon");
             window.set_icon(Some(icon));
         }
-        window.size_range(790, 425, 0, 0);
+        window.size_range(500, 425, 0, 0);
         // The native size range permits resizing. AirEdit lays out its own
         // panes, so FLTK must not also proportionally resize every child.
         window.make_resizable(false);
@@ -401,6 +414,7 @@ impl Ui {
                 bar.y() + bar.h() - 1,
             );
         });
+        let menus = desktop_menu::Menus::new(&colors, sender, profile.clone());
         let chrome_buttons = [
             (Control::Search, Action::Find),
             (Control::Split, Action::ToggleProject),
@@ -579,7 +593,7 @@ impl Ui {
                 let center = (trailing_x + trailing_w / 2, trailing_y + trailing_h / 2);
                 if show_dot {
                     Control::Unsaved.draw(
-                        (trailing_x - 7, center.1),
+                        (trailing_x - 10, center.1),
                         Size::Indicator,
                         p.theme,
                         p.ink,
@@ -921,7 +935,7 @@ impl Ui {
         let mut notice = label("");
         notice.set_label_type(fltk::enums::LabelType::None);
         let notice_palette = transitions.chrome.clone();
-        let footer_hint = footer::Hint::default();
+        let footer_hint = Rc::new(Cell::new(None::<footer::Hint>));
         let hint = footer_hint.clone();
         notice.draw(move |frame| {
             d::set_draw_color(notice_palette.get().chrome);
@@ -930,7 +944,7 @@ impl Ui {
             if label != NO_RECOVERY_NOTICE
                 && let Some(help) = hint.get()
             {
-                label = help.to_owned();
+                label = help.label().to_owned();
             }
             if label.is_empty() || frame.w() < 16 {
                 return;
@@ -1319,7 +1333,7 @@ impl Ui {
         palette_progress.set_label_size(12);
         palette_progress.set_align(Align::Inside | Align::Right | Align::Clip);
         palette_progress.hide();
-        let mut palette_footer = label(PALETTE_HINTS);
+        let mut palette_footer = label(palette_hints());
         let footer_colors = colors.clone();
         let footer_title = palette_title.clone();
         palette_footer.draw(move |frame| {
@@ -1670,12 +1684,14 @@ impl Ui {
             status,
             tool_status_width: None,
             private_tab: false,
+            recovered: false,
             no_recovery: false,
             transfer_hint: None,
             fold_hint: None,
             notice,
             update_notice,
             chrome_buttons,
+            menus,
             project,
             dock_height: 0,
             workbench_active: false,
@@ -1686,6 +1702,7 @@ impl Ui {
             tab_height: TABS,
             indent_status,
             wrap_status,
+            footer_hint,
             branch_name: String::new(),
             indent_rules: Some(Default::default()),
             slots,
@@ -2003,11 +2020,15 @@ impl Ui {
         ]) {
             name_icon_button(button, label, &action.tooltip(label, profile));
         }
-        self.find
-            .set_tooltip("Enter for next match, Shift+Enter for previous");
-        self.replace.set_tooltip("Replace current match (Enter)");
-        self.replace_one
-            .set_tooltip("Replace current match (Enter in replacement field)");
+        use crate::actions::shortcuts::{ENTER, SHIFT_ENTER};
+        self.find.set_tooltip(&format!(
+            "{ENTER} for next match, {SHIFT_ENTER} for previous"
+        ));
+        self.replace
+            .set_tooltip(&format!("Replace current match ({ENTER})"));
+        self.replace_one.set_tooltip(&format!(
+            "Replace current match ({ENTER} in replacement field)"
+        ));
         self.large_buttons[2].set_tooltip(&Action::GoToLine.tooltip("Go to Byte", profile));
         for (index, action, label) in [
             (0, Action::LargePrevious, "Previous page"),
@@ -2085,9 +2106,15 @@ impl Ui {
         let show = !self.writing.get();
         set_visible(&mut self.tabs_background, show);
         set_visible(&mut self.tab_view, show);
-        set_visible(&mut self.new_tab, show);
-        for button in &mut self.chrome_buttons {
-            set_visible(button, show);
+        let size = if self.compact { 27 } else { 32 };
+        let narrow = width < 710 || width - inset < 570;
+        let y = ((if self.compact { COMPACT_TABS } else { TABS }) - size) / 2;
+        let left = self
+            .menus
+            .place(inset + 4, width - 6, size, y, show, narrow);
+        set_visible(&mut self.new_tab, show && !narrow);
+        for (index, button) in self.chrome_buttons.iter_mut().enumerate() {
+            set_visible(button, show && (!narrow || index == 0));
         }
         if !show {
             self.tab_height = 0;
@@ -2102,25 +2129,23 @@ impl Ui {
             return;
         }
         self.tab_height = if self.compact { COMPACT_TABS } else { TABS };
-        let available = (width - inset - 174).max(1);
+        let step = size + 2;
+        let tools = width - 6 - step * if narrow { 2 } else { 5 };
+        let available = (tools - left - 12).max(1);
         let view = self.tab_scroll.layout(available, self.active_tab);
         self.tab_offset = view.first;
         set_visible(&mut self.switch_tab, view.overflow);
         if view.overflow {
-            self.switch_tab.resize(
-                width - 159 - TAB_SWITCHER,
-                (self.tab_height - 27) / 2,
-                27,
-                27,
-            );
+            self.switch_tab
+                .resize(tools - TAB_SWITCHER, (self.tab_height - 27) / 2, 27, 27);
         }
         self.tabs_background
             .resize(inset, 0, width - inset, self.tab_height);
         self.tab_view
-            .resize(inset + 7, 0, view.width, self.tab_height);
+            .resize(left + 4, 0, view.width, self.tab_height);
         let mut goal =
-            tab_motion::Layout::new(width, inset, self.tab_scroll.position(), self.tab_height);
-        let mut next_x = inset + 7 - view.partial;
+            tab_motion::Layout::new(width, left, self.tab_scroll.position(), self.tab_height);
+        let mut next_x = left + 4 - view.partial;
         for (column, slot) in self.slots.iter_mut().enumerate() {
             let index = self.tab_offset + column;
             let tab = self.tabs.get(index).filter(|_| column < view.count);
@@ -2162,14 +2187,13 @@ impl Ui {
             }
         }
         self.position_tabs(goal);
-        self.new_tab
-            .resize(width - 159, (self.tab_height - 27) / 2, 27, 27);
+        self.new_tab.resize(tools, y, size, size);
         for (index, button) in self.chrome_buttons.iter_mut().enumerate() {
             button.resize(
-                width - 125 + 29 * index as i32,
-                (self.tab_height - 27) / 2,
-                27,
-                27,
+                tools + step * (index as i32 + i32::from(!narrow)),
+                y,
+                size,
+                size,
             );
         }
     }
@@ -2286,7 +2310,7 @@ impl Ui {
         self.project.target()
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     pub(crate) fn focused_file(&self) -> Option<(usize, String)> {
         self.project.focused_file()
     }
@@ -2790,7 +2814,7 @@ impl Ui {
             };
             (available - reserve - 14).clamp(480, 790)
         } else if scoped {
-            (width - inset - 160).max(420)
+            (width - inset - 160).max(325)
         } else if options {
             404
         } else {
@@ -2899,7 +2923,12 @@ impl Ui {
         } else {
             0
         };
-        let metadata_width = 313 + metadata_extra - freed;
+        let slim = width < 710;
+        let metadata_width = if slim {
+            language_width + 3
+        } else {
+            313 + metadata_extra - freed
+        };
         let wrap_width = if self.wrap_status.visible() { 32 } else { 0 };
         // Let wide tool summaries borrow space from the notice and branch
         // before compacting any of the controls on the right.
@@ -2962,8 +2991,12 @@ impl Ui {
         // Tool pages without a document have no file-format menus. Remove
         // their empty hit areas from pointer and keyboard navigation.
         let metadata = !self.language.label().is_empty();
-        set_visible(&mut self.encoding, metadata);
-        set_visible(&mut self.eol, metadata);
+        set_visible(&mut self.encoding, metadata && !slim);
+        set_visible(&mut self.eol, metadata && !slim);
+        set_visible(
+            &mut self.indent_status,
+            metadata && !slim && self.indent_rules.is_some(),
+        );
         set_visible(&mut self.language, metadata);
         if !metadata {
             let right = width - 14;
@@ -3118,6 +3151,10 @@ impl Ui {
             && self.wrap_status.value() != on
         {
             self.wrap_status.set_value(on);
+            if matches!(self.footer_hint.get(), Some(footer::Hint::Wrap(_))) {
+                self.footer_hint.set(Some(footer::Hint::Wrap(on)));
+                self.notice.redraw();
+            }
             self.wrap_status
                 .set_label(if on { "Word wrap on" } else { "Word wrap off" });
             self.wrap_status.redraw();
@@ -3136,7 +3173,7 @@ impl Ui {
         self.indent_rules = indent;
         if let Some(rules) = indent {
             self.indent_status.set_label(&rules.label());
-            self.indent_status.show();
+            set_visible(&mut self.indent_status, self.window.w() >= 710);
         } else {
             self.indent_status.hide();
         }
@@ -3313,6 +3350,13 @@ impl Ui {
         self.notice("");
     }
 
+    pub(crate) fn recovered_draft(&mut self, recovered: bool) {
+        if self.recovered != recovered {
+            self.recovered = recovered;
+            self.notice("");
+        }
+    }
+
     pub fn set_private(&mut self, private: bool) {
         self.invalidate_field_events();
         self.private_tab = private;
@@ -3411,13 +3455,14 @@ impl Ui {
         let text = match text {
             "" if self.private_tab => PRIVATE_NOTICE,
             "" if self.no_recovery => NO_RECOVERY_NOTICE,
+            "" if self.recovered => "Draft recovered · Unsaved",
             _ => text,
         };
         self.notice.set_label(text);
         self.notice.set_tooltip(text);
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     pub(crate) fn focused_field(&self) -> Option<(&Input, String)> {
         let focused =
             |input: &Input| crate::editor::focus::in_focus_order(input) && input.has_focus();
@@ -3450,7 +3495,7 @@ impl Ui {
                     text.push_str(&self.palette_progress.label());
                 }
                 let footer = self.palette_footer.label();
-                if footer != PALETTE_HINTS {
+                if footer != palette_hints() {
                     text.push_str(", ");
                     text.push_str(&footer);
                 }
@@ -3922,7 +3967,7 @@ impl Ui {
         self.palette_progress.hide();
         let opening = std::mem::take(&mut self.palette_entering);
         self.palette_hover.set(None);
-        self.palette_footer.set_label(PALETTE_HINTS);
+        self.palette_footer.set_label(palette_hints());
         *self.row_data.borrow_mut() = rows;
         self.row_selected.set(selected);
         self.palette_status.set_label(empty);
@@ -3960,8 +4005,8 @@ impl Ui {
     }
 
     pub fn palette_selection(&mut self, index: usize) {
-        if self.palette_footer.label() != PALETTE_HINTS {
-            self.palette_footer.set_label(PALETTE_HINTS);
+        if self.palette_footer.label() != palette_hints() {
+            self.palette_footer.set_label(palette_hints());
             self.palette_footer.redraw();
         }
         self.palette_hover.set(None);
@@ -4299,6 +4344,7 @@ pub(crate) fn action_icon(action: Action) -> Control {
         PlayMacro | RunMacro | Slot(_) => Control::Play,
         Diagnostics => Control::Warning,
         Commands => Control::Commands,
+        ToggleQuitPrompt => Control::Save,
         JsonTools | ToggleJsonRecovery => Control::Pairing,
         Tool(transform) => match transform {
             Transform::JsonFormat => Control::Pairing,
@@ -4332,7 +4378,7 @@ fn draw_palette_footer(frame: &Frame, commands: bool, p: Palette) {
     d::set_draw_color(p.paper);
     d::draw_rectf(x, y, w, h);
     let label = frame.label();
-    if label != PALETTE_HINTS {
+    if label != palette_hints() {
         d::set_font(Font::Helvetica, 12);
         d::set_draw_color(p.muted);
         d::draw_text2(
@@ -4345,15 +4391,11 @@ fn draw_palette_footer(frame: &Frame, commands: bool, p: Palette) {
         );
         return;
     }
-    let enter = if cfg!(target_os = "macos") {
-        "↵"
-    } else {
-        "Enter"
-    };
+    let enter = actions::shortcuts::ENTER;
     let hints = [
         ("↑↓", "Navigate"),
         (enter, if commands { "Run" } else { "Select" }),
-        ("Esc", "Close"),
+        (actions::shortcuts::ESC, "Close"),
     ];
     let columns = hints.map(|(key, action)| {
         let cap = shortcut_width(key);
