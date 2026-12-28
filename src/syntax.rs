@@ -416,7 +416,6 @@ pub fn guess(path: Option<&Path>) -> &'static str {
     .name
 }
 
-#[cfg(test)]
 pub fn highlight(text: &str, language: &str) -> Vec<u8> {
     highlight_until(text, language, &AtomicBool::new(false))
 }

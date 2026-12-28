@@ -15,6 +15,9 @@ pub(super) struct State {
     pub(super) view: Option<View>,
     root: Option<PathBuf>,
     request: Option<folder::Request>,
+    filters: folder::scope::Selection,
+    filter_root: String,
+    pub(super) inventory: Option<Box<folder::scope::Inventory>>,
     preview: Option<Arc<folder::Preview>>,
     selected: Option<usize>,
     included: Vec<bool>,
@@ -29,6 +32,22 @@ pub(super) struct State {
     archived: bool,
 }
 
+fn resolve_path(path: String, workspace: Option<PathBuf>) -> PathBuf {
+    let path = PathBuf::from(path);
+    let home = path.strip_prefix("~").ok().and_then(|relative| {
+        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .map(|path| PathBuf::from(path).join(relative))
+    });
+    if let Some(home) = home {
+        home
+    } else if path.is_absolute() {
+        path
+    } else if let Some(workspace) = workspace {
+        workspace.join(path)
+    } else {
+        path
+    }
+}
 impl Editor {
     pub(super) fn search_in_folder(&mut self, root: PathBuf, replace: bool) {
         if self.folder_state.applying {
@@ -43,14 +62,14 @@ impl Editor {
             return;
         }
         self.open_folder_replace(replace);
-        // Cancel the old scan even when both folders use the same search mode.
-        // No replacement may remain armed after the folder field changes.
-        self.invalidate_folder();
         if let Some(view) = self.folder_state.view.as_mut() {
             view.root(Some(&root));
             self.folder_state.root = Some(root);
             let _ = view.query.take_focus();
         }
+        // Cancel the old scan and clear out-of-scope checkbox selections
+        // after the field has its new value, even in the same search mode.
+        self.invalidate_folder();
     }
 
     pub(super) fn open_folder_replace(&mut self, replace: bool) {
@@ -74,13 +93,20 @@ impl Editor {
             self.folder_state.root = self.root.clone();
         }
         let mut view = View::new(self.sender, &self.ui.colors, &self.ui.window);
+        // This dock is created after the picker. Keep it below all overlays
+        // so it cannot cover their last rows or intercept clicks.
+        self.ui.mount_page(&view.group);
         view.root(self.folder_state.root.as_deref());
+        view.filters.set_value(
+            self.folder_state.filters.active()
+                && self.folder_state.filter_root == view.folder_path.value(),
+        );
         if !self.document().private && !self.ui.find.value().is_empty() {
             view.query.set_value(&self.ui.find.value());
         }
         view.set_mode(replace);
         view.group.show();
-        self.ui.set_dock_height(232);
+        self.ui.set_dock_height(300);
         let (w, h) = (self.ui.window.w(), self.ui.window.h());
         let height = self.ui.dock_height();
         view.place(0, h - crate::ui::FOOTER - height, w, height);
@@ -102,6 +128,7 @@ impl Editor {
             return;
         }
         match event {
+            Event::Filters => self.scan_filters(),
             Event::Close => {
                 self.invalidate_folder();
                 if let Some(mut view) = self.folder_state.view.take() {
@@ -136,8 +163,31 @@ impl Editor {
             Event::FocusFiles => view.focus_files(),
             Event::ToggleGroup(file) => view.toggle_group(file),
             Event::Mode if view.reviewing => self.folder_event(Event::Preview),
-            Event::Mode => {
-                view.set_mode(!view.replace_mode);
+            Event::Expand => {
+                let expand = view.expand.label() == "Expand";
+                view.expand
+                    .set_label(if expand { "Reduce" } else { "Expand" });
+                self.ui.set_dock_height(if expand { i32::MAX } else { 300 });
+                self.layout_folder();
+            }
+            Event::Skipped => {
+                if let Some(p) = self.folder_state.preview.as_ref() {
+                    let text = format!(
+                        "{} skipped. Showing {}.\n\n{}",
+                        quantity(p.skipped, "file"),
+                        p.omissions.len(),
+                        p.omissions.join("\n")
+                    );
+                    self.report_tab("Skipped files".into(), Ok(text));
+                }
+            }
+            Event::Mode | Event::FindMode => {
+                let replace = matches!(event, Event::Mode);
+                let changed = view.replace_mode != replace;
+                view.set_mode(replace);
+                if !changed {
+                    return;
+                }
                 self.invalidate_folder();
             }
             Event::Edit | Event::Case | Event::Regex if view.reviewing => {}
@@ -188,7 +238,29 @@ impl Editor {
                     && let Some(hit) = result.samples.get(sample)
                 {
                     let (path, line) = (result.path.clone(), hit.line as i32);
-                    self.open_result(path, line, result.hit(sample));
+                    if let Some(&(id, revision)) = self
+                        .folder_state
+                        .preview
+                        .as_ref()
+                        .and_then(|p| p.live.get(&file))
+                    {
+                        let Some(index) = self.documents.iter().position(|d| {
+                            d.id == id
+                                && !d.private
+                                && d.path.as_ref() == Some(&path)
+                                && d.buffer.revision() == revision
+                        }) else {
+                            self.ui.notice("Unsaved text changed. Run Find again.");
+                            return;
+                        };
+                        let hit = result.hit(sample);
+                        self.activate(index);
+                        if let Some(hit) = hit {
+                            self.select_search_match(hit.range);
+                        }
+                    } else {
+                        self.open_result(path, line, result.hit(sample));
+                    }
                 }
             }
             Event::ToggleAll => {
@@ -249,6 +321,7 @@ impl Editor {
             cancel.store(true, Ordering::Relaxed);
         }
         state.generation += 1;
+        state.inventory = None;
         state.review = None;
         state.request = None;
         state.preview = None;
@@ -256,6 +329,10 @@ impl Editor {
         state.lines.clear();
         state.selected = None;
         if let Some(view) = state.view.as_mut() {
+            if state.filter_root != view.folder_path.value() {
+                state.filters = Default::default();
+            }
+            view.filters.set_value(state.filters.active());
             view.set_preview(PathBuf::new().as_path(), None, &[]);
             view.scan
                 .set_label(if view.replace_mode { "Preview" } else { "Find" });
@@ -265,14 +342,25 @@ impl Editor {
                 "Edit matching lines in a results tab"
             });
             view.apply.set_label(if view.replace_mode {
-                "Apply Selected"
+                "Save changes"
             } else {
                 "Edit Results"
             });
             view.apply.deactivate();
             view.status.set_label("");
             view.status.set_tooltip("");
-            view.footer.set_label("");
+            let query = view.query.value();
+            let bytes = query.len();
+            view.footer.set_label(&if bytes == 0 {
+                String::new()
+            } else {
+                format!(
+                    "{} · {}",
+                    quantity(bytes, "byte"),
+                    quantity(1 + query.matches('\n').count(), "line")
+                )
+            });
+            view.layout();
         }
     }
 
@@ -448,6 +536,83 @@ impl Editor {
         });
     }
 
+    fn scan_filters(&mut self) {
+        self.invalidate_folder();
+        let state = &mut self.folder_state;
+        let Some(view) = state.view.as_mut() else {
+            return;
+        };
+        state.filter_root = view.folder_path.value();
+        if state.filter_root.is_empty() {
+            view.status.set_label("Enter or choose a folder.");
+            let _ = view.folder_path.take_focus();
+            return;
+        }
+        let path = resolve_path(state.filter_root.clone(), self.root.clone());
+        let include = view.include.value();
+        let exclude = view.exclude.value();
+        let shallow = !view.depth.value();
+        let cancel = Arc::new(AtomicBool::new(false));
+        state.scan = Some(cancel.clone());
+        view.status.set_label("Counting files…");
+        view.scan.set_label("Cancel");
+        let ticket = state.generation;
+        let sender = self.sender;
+        std::thread::spawn(move || {
+            let result =
+                folder::scope::inventory(&path, &include, &exclude, shallow, &cancel).map(Box::new);
+            sender.send(Message::FolderFilters(ticket, result));
+        });
+    }
+    pub(super) fn finish_filters(
+        &mut self,
+        ticket: u64,
+        result: std::io::Result<Box<folder::scope::Inventory>>,
+    ) {
+        let state = &mut self.folder_state;
+        if state.generation != ticket {
+            return;
+        }
+        let Some(view) = state.view.as_mut() else {
+            return;
+        };
+        state.scan = None;
+        view.scan
+            .set_label(if view.replace_mode { "Preview" } else { "Find" });
+        view.status.set_label("");
+        match result {
+            Err(e) => view.status.set_label(&e.to_string()),
+            Ok(inventory) => {
+                if self.ui.palette_visible() {
+                    return;
+                }
+                state.inventory = Some(inventory);
+                self.pick_scope(None);
+            }
+        }
+    }
+    pub(super) fn pick_scope(&mut self, pick: Option<folder::scope::Pick>) {
+        let state = &mut self.folder_state;
+        let (Some(inv), Some(view)) = (state.inventory.as_mut(), state.view.as_mut()) else {
+            return;
+        };
+        if let Some(p) = pick {
+            inv.select(&mut state.filters, p);
+        }
+        view.filters.set_value(state.filters.active());
+        let (title, rows) = inv.rows(&state.filters);
+        view.status.set_label(&title);
+        let items = rows
+            .into_iter()
+            .map(|(label, p, checked)| (label, palette::Choice::Scope(p, checked)))
+            .collect();
+        if pick.is_some() {
+            self.refresh_scope(&title, items);
+        } else {
+            self.choices(&title, items);
+        }
+    }
+
     fn preview_folder(&mut self) {
         let was_scanning = self.folder_state.scan.is_some();
         self.invalidate_folder();
@@ -466,24 +631,16 @@ impl Editor {
             let _ = view.folder_path.take_focus();
             return;
         }
-        let path = PathBuf::from(path);
-        let home = path.strip_prefix("~").ok().and_then(|relative| {
-            std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-                .map(|path| PathBuf::from(path).join(relative))
-        });
-        let path = if let Some(home) = home {
-            home
-        } else if path.is_absolute() {
-            path
-        } else if let Some(workspace) = workspace {
-            workspace.join(path)
-        } else {
-            path
-        };
+        let path = resolve_path(path, workspace);
         let query = view.query.value();
         if query.is_empty() {
             view.status.set_label("Enter text to find.");
             let _ = view.query.take_focus();
+            return;
+        }
+        if query.len() > 65536 || (view.replace_mode && view.replacement.value().len() > 65536) {
+            view.status
+                .set_label("Find and Replace each support up to 64 KiB.");
             return;
         }
         let request = folder::Request {
@@ -494,11 +651,7 @@ impl Editor {
             } else {
                 String::new()
             },
-            include: if view.replace_mode {
-                view.include.value()
-            } else {
-                String::new()
-            },
+            include: view.include.value(),
             options: crate::search::Options {
                 case_sensitive: view.case.value(),
                 regex: view.regex.value(),
@@ -518,6 +671,36 @@ impl Editor {
         view.scan.set_label("Cancel");
         view.status.set_label("Scanning text files…");
         let replace = view.replace_mode;
+        let mut scope = folder::Scope {
+            filters: state.filters.clone(),
+            exclude: view.exclude.value(),
+            shallow: !view.depth.value(),
+            individual: replace,
+            ..Default::default()
+        };
+        if !replace {
+            // Snapshot only on explicit Find. Never retain draft text in a write request.
+            let mut remaining = 32usize << 20;
+            for doc in &self.documents {
+                if doc.private || !doc.dirty() || doc.large.is_some() {
+                    continue;
+                }
+                let Some(path) = &doc.path else { continue };
+                let size = doc.buffer.len() as usize;
+                if size <= remaining.min(8 << 20) && path.starts_with(&request.root) {
+                    scope.live.insert(
+                        path.clone(),
+                        (
+                            doc.id,
+                            doc.buffer.revision(),
+                            doc.buffer.range(0..doc.buffer.len()),
+                            doc.format,
+                        ),
+                    );
+                    remaining -= size;
+                }
+            }
+        }
         std::thread::spawn(move || {
             let preview = (|| {
                 let mut request = request;
@@ -527,11 +710,7 @@ impl Editor {
                 if !request.root.is_dir() {
                     return Err(crate::files::invalid("Choose a folder to search."));
                 }
-                let preview = if replace {
-                    folder::preview(&request, &dirty, &cancel)?
-                } else {
-                    folder::find(&request, &dirty, &cancel)?
-                };
+                let preview = folder::scan(&request, &dirty, &cancel, &[], !replace, scope)?;
                 Ok((request.root, preview))
             })();
             sender.send(Message::FolderPreview(generation, preview));
@@ -663,9 +842,35 @@ impl Editor {
         } else {
             scan_details
         };
+        if view.replace_mode {
+            let verb = if preview.reversing { "Undo" } else { "Save" };
+            let label = format!("{verb} {changes} in {}", quantity(files, "file"));
+            view.apply.set_label(&label);
+            view.apply.set_tooltip(&format!(
+                "{verb} {} in {} on disk",
+                quantity(changes, "change"),
+                quantity(files, "file")
+            ));
+        }
+        let footer = if !preview.live.is_empty() {
+            format!(
+                "{} unsaved · {footer}",
+                quantity(preview.live.len(), "file")
+            )
+            .trim_end_matches(" · ")
+            .to_string()
+        } else {
+            footer
+        };
         view.footer.set_label(&footer);
         view.footer.set_tooltip(&footer);
-        if files > 0 {
+        if !view.replace_mode && !preview.live.is_empty() {
+            view.apply.set_label("Edit Saved");
+            view.apply.set_tooltip(
+                "Edit only the saved results. Save unsaved tabs and search again to include them.",
+            );
+        }
+        if files > preview.live.len() {
             view.apply.activate();
         } else {
             view.apply.deactivate();
@@ -685,6 +890,11 @@ impl Editor {
                 .notice("Choose Edit Results after a successful Find in Files.");
             return;
         }
+        if preview.files.len() == preview.live.len() {
+            self.ui
+                .notice("Save the matching tabs and search again to edit these results.");
+            return;
+        }
         let generation = state.generation;
         if let Some(view) = state.view.as_mut() {
             view.apply.deactivate();
@@ -697,7 +907,7 @@ impl Editor {
         std::thread::spawn(move || {
             sender.send(Message::SheetReady(
                 generation,
-                folder::Sheet::open(request, preview),
+                folder::Sheet::open(request, preview.saved_only()),
             ))
         });
     }
@@ -809,6 +1019,15 @@ impl Editor {
         };
         view.apply.set_tooltip("Only selected changes are written");
         view.review(source.is_some());
+        view.expand.set_label("Reduce");
+        self.ui.set_dock_height(i32::MAX);
+        let height = self.ui.dock_height();
+        view.place(
+            0,
+            self.ui.window.h() - crate::ui::FOOTER - height,
+            self.ui.window.w(),
+            height,
+        );
         view.status.set_tooltip("");
         if preview.reversing {
             view.undo_review();

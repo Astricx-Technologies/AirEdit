@@ -245,6 +245,30 @@ pub(super) fn compare(
 mod tests {
     use super::*;
     #[test]
+    fn an_empty_cell_is_a_changed_pair_and_a_missing_row_is_one_sided() {
+        let opts = Options {
+            key: "id".into(),
+            path: String::new(),
+            ignore: String::new(),
+            delimiter: Some(b','),
+        };
+        let left = "id,amount
+A,
+B,10
+";
+        let right = "id,amount
+A,20
+";
+        for pair in [[left, right], [right, left]] {
+            let changes = super::super::keyed::compare(pair, &opts).unwrap();
+            assert_eq!(changes.len(), 2);
+            for change in changes {
+                assert_eq!(change.one_sided(), change.label.contains("whole row"));
+            }
+        }
+    }
+
+    #[test]
     fn tsv_column_mapping_and_absent_rows_transfer_both_ways() {
         let opts = Options {
             key: "id".into(),

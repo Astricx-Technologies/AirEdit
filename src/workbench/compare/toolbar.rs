@@ -32,6 +32,7 @@ pub(super) fn live_label(colors: &Colors, chrome: bool) -> Frame {
 
 #[derive(Clone)]
 pub(super) struct Toolbar {
+    pub history: Rc<Cell<bool>>,
     pub bar: Frame,
     pub total: Frame,
     pub dividers: [Frame; 2],
@@ -39,18 +40,27 @@ pub(super) struct Toolbar {
     pub mode: Choice,
     pub whitespace: Button,
     pub swap: Button,
+    pub rescan: Button,
     pub close: Button,
     pub previous: Button,
     pub next: Button,
 }
 
 pub(super) fn badges(alignment: &Alignment) -> [(String, i32); 2] {
+    sizes([
+        format!("≠ {}", alignment.paired),
+        format!("± {}", alignment.unpaired()),
+    ])
+}
+pub(super) fn full_badges(alignment: &Alignment) -> [(String, i32); 2] {
+    sizes([
+        format!("≠ {} changed", alignment.paired),
+        format!("± {} one-sided", alignment.unpaired()),
+    ])
+}
+fn sizes(labels: [String; 2]) -> [(String, i32); 2] {
     d::set_font(Font::HelveticaBold, 12);
-    [
-        format!("−{}", alignment.removed),
-        format!("+{}", alignment.added),
-    ]
-    .map(|label| {
+    labels.map(|label| {
         let width = (d::width(&label).ceil() as i32 + 16).max(31);
         (label, width)
     })
@@ -69,6 +79,7 @@ pub(super) fn divider(colors: &Colors) -> Frame {
 // Preserve a stable Previous / counter / Next group. Shrink the captions
 // before sacrificing the line totals. Only the mode picker is elastic.
 struct Row {
+    margin: i32,
     counts: i32,
     previous: i32,
     next: i32,
@@ -79,14 +90,13 @@ struct Row {
 }
 
 impl Row {
-    const START: i32 = 12;
-    const GAP: i32 = 20;
-    const END: i32 = 17; // right padding and gap between Swap and Close
+    const GAP: i32 = 14;
     const ICON: i32 = 28;
 
     fn fit(w: i32, counts: i32, counter: i32, keyed: bool, labels: [i32; 5]) -> Self {
         let [previous, next, swap, check, close] = labels;
         let mut row = Self {
+            margin: if w < 550 { 4 } else { 9 },
             counts,
             previous,
             next,
@@ -126,7 +136,7 @@ impl Row {
     }
 
     fn required(&self, counter: i32) -> i32 {
-        Self::START
+        self.margin
             + if self.counts > 0 {
                 self.counts + Self::GAP
             } else {
@@ -138,10 +148,12 @@ impl Row {
             + Self::GAP
             + self.mode
             + if self.check > 0 { self.check + 6 } else { 0 }
-            + 12
+            + self.margin
+            + Self::ICON
             + self.swap
             + self.close
-            + Self::END
+            + self.margin
+            + 6
     }
 }
 
@@ -158,7 +170,11 @@ impl Toolbar {
             // Keyed changes already have a record counter between the arrows.
             0
         } else {
-            let [(_, left), (_, right)] = badges(diff);
+            let [(_, left), (_, right)] = if w >= 930 {
+                full_badges(diff)
+            } else {
+                badges(diff)
+            };
             left + right + 6
         };
         d::set_font(Font::Helvetica, 13);
@@ -174,6 +190,31 @@ impl Toolbar {
         } else {
             ordinal.max(unselected).ceil() as i32 + 6
         };
+        if self.history.get() {
+            // A fixed snapshot has a single, read-only source. Keep navigation and
+            // the exit visible even when the explorer takes most of the window.
+            self.mode.hide();
+            self.whitespace.hide();
+            self.swap.hide();
+            self.rescan.hide();
+            for divider in &mut self.dividers {
+                divider.hide();
+            }
+            let right = x + w - 88;
+            self.close.resize(right, y + 7, 78, 26);
+            let left = right - 74 - width;
+            self.total.resize(x + 14, y + 5, (left - x - 24).max(1), 30);
+            self.total.show();
+            self.previous.resize(left, y + 7, 30, 26);
+            self.next.resize(left + 30 + width, y + 7, 30, 26);
+            if width > 0 {
+                self.position.resize(left + 30, y + 5, width, 30);
+                self.position.show();
+            } else {
+                self.position.hide();
+            }
+            return;
+        }
         let labels = [
             &self.previous,
             &self.next,
@@ -185,8 +226,16 @@ impl Toolbar {
             d::set_font(Font::Helvetica, if b == &self.whitespace { 14 } else { 13 });
             d::width(&b.label()).ceil() as i32 + 40
         });
-        let row = Row::fit(w, total_width, width, self.mode.value() >= 2, labels);
-        let mut left = x + Row::START;
+        let mut row = Row::fit(w, total_width, width, self.mode.value() >= 2, labels);
+        d::set_font(Font::Helvetica, 13);
+        let full = d::width(&self.rescan.label()).ceil() as i32 + 40;
+        if row.required(width) + full - Row::ICON > w && w >= 900 {
+            // The up/down buttons share a position label. A named Rescan
+            // makes a better use of this space than repeating "change".
+            row.previous = Row::ICON;
+            row.next = Row::ICON;
+        }
+        let mut left = x + row.margin;
         if row.counts > 0 {
             self.total.resize(left, y + 5, row.counts, 30);
             self.total.show();
@@ -221,9 +270,15 @@ impl Toolbar {
             self.whitespace.hide();
         }
         self.close
-            .resize(x + w - 10 - row.close, y + 7, row.close, 26);
-        self.swap
-            .resize(x + w - Row::END - row.close - row.swap, y + 7, row.swap, 26);
+            .resize(x + w - row.margin - row.close, y + 7, row.close, 26);
+        let swap_x = x + w - row.margin - 6 - row.close - row.swap;
+        self.swap.resize(swap_x, y + 7, row.swap, 26);
+        let rescan = if w - row.required(width) >= full - Row::ICON {
+            full
+        } else {
+            Row::ICON
+        };
+        self.rescan.resize(swap_x - rescan, y + 7, rescan, 26);
     }
 }
 

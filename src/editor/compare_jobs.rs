@@ -17,12 +17,30 @@ pub(super) struct Queue {
 }
 
 impl Queue {
+    // Bind Find to the specific comparison, including jobs that were already
+    // dispatched in the same event turn. An error drops the query with the job.
+    pub(super) fn restore_find(&mut self, ids: [u64; 2], query: String) {
+        if let Some(job) = self
+            .running
+            .as_mut()
+            .filter(|job| job.page.is_none() && job.ids == ids)
+        {
+            job.workspace_find = Some(query);
+        } else if let Some(job) = self
+            .jobs
+            .iter_mut()
+            .find(|job| job.source.page.is_none() && job.source.ids == ids)
+        {
+            job.workspace_find = Some(query);
+        }
+    }
     pub(super) fn copying(&self) -> bool {
         self.scheduled
     }
 }
 
 struct Running {
+    workspace_find: Option<String>,
     focus: Option<documents::OpenFocus>,
     ids: [u64; 2],
     page: Option<u64>,
@@ -30,6 +48,7 @@ struct Running {
 }
 
 struct Job {
+    workspace_find: Option<String>,
     focus: Option<documents::OpenFocus>,
     source: Comparison,
     disk: Option<Disk>,
@@ -181,6 +200,7 @@ impl Editor {
             self.ui.notice("Comparing files…");
         }
         self.comparisons.jobs.push_back(Job {
+            workspace_find: None,
             focus,
             source,
             disk,
@@ -222,7 +242,7 @@ impl Editor {
             if job.source.ids == view.source().ids
                 && (job.source.ignore != view.whitespace.value()
                     || job.source.keyed != view.options()
-                    || view.is_current()
+                    || (view.is_current() && !view.rescanning)
                     || job.source.revisions != view.current())
             {
                 view.pending = false;
@@ -270,6 +290,7 @@ impl Editor {
             visual_qa::native::log_peak_rss("immutable snapshots");
         }
         self.comparisons.running = Some(Running {
+            workspace_find: job.workspace_find.take(),
             focus: job.focus.take(),
             ids: job.source.ids,
             page: job.source.page,
@@ -315,7 +336,18 @@ impl Editor {
                 }
             }
         } else {
+            let previous = self.document().id;
             self.finish_compare(result, running.focus);
+            if let Some(search) = running.workspace_find
+                && previous != self.document().id
+                && self
+                    .pages
+                    .get(&self.document().id)
+                    .and_then(|p| p.comparison.as_ref())
+                    .is_some_and(|view| view.source().ids == running.ids)
+            {
+                self.restore_query(&search);
+            }
         }
         #[cfg(feature = "desktop-qa")]
         eprintln!(

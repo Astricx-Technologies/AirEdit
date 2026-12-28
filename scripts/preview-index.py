@@ -30,7 +30,7 @@ groups = {
     "Review and restore": "merge-alert merge-compact merge-compact-choice merge-compact-ready merge-compact-stale merge-missing merge-note merge-keys disk-review disk-conflict merge-incomplete merge-stale merge-local merge-restart merge-apply local-history find-files find-navigation replace-files small-replace edit-results batch-roundtrip line-review line-undo timeline-moved timeline-many timeline-blocks timeline-picker timeline-repeat timeline-remaining",
     "Compare": "matching-menu matching-picker matching-long matching-json matching-tsv matching-csv dock-compare compare code-review code-unified compare-compact compare-wide compare-wide-unified compare-prices compare-prices-unified compare-parts find-compare find-unified compare-row compare-spacing compare-input compare-swap compare-resize compare-arrows compare-click compare-hit compare-transfer compare-scroll compare-saved compare-key csv-key saved-rule compare-large compare-64 compare-records compare-dense compare-dense-unified compare-128",
     "Git": "dock-history dock-changes git-direct git-hunks history-keys changes-keys history history-click history-pages history-branch history-switch changes",
-    "Data and writing": "hex-open hex hex-compact dock-json json find-json small-json json-tree json-changes json-reveal table table-range table-cell paste-special paste-tree stack-trace live-log log-compare scratchpad scratch-shortcut project-style project-spelling pdf-selection pdf-folded pdf-busy macro-picker macro-workspace international spelling",
+    "Data and writing": "data-lens data-view workspace-layout hex-open hex hex-compact dock-json json find-json small-json json-tree json-changes json-reveal table table-range table-cell paste-special paste-tree stack-trace live-log log-compare scratchpad scratch-shortcut project-style project-spelling pdf-selection pdf-folded pdf-busy macro-picker macro-workspace international spelling",
 }
 available = {p.name.removesuffix("-white.png") for p in root.glob("*-white.png")
              if re.fullmatch(r"[a-z0-9-]+-white\.png", p.name)
@@ -67,7 +67,7 @@ focus_bounds = {
 def focus_errors(image, scale, theme, state):
     """A label alone cannot prove a visible keyboard indicator."""
     top, bottom, right = focus_bounds[state]
-    accent = (0, 122, 255) if theme == "white" else (10, 132, 255)
+    accent = (8, 120, 237) if theme == "white" else (10, 132, 255)
     def marked(x, y):
         return image.getpixel((round(x * scale), round(y * scale)))[:3] == accent
     for y in (top, bottom):
@@ -87,7 +87,7 @@ def file_create_errors(image, scale, theme):
     def pixel(x, y):
         return image.getpixel((round(x * scale), round(y * scale)))[:3]
 
-    accent = (0, 122, 255) if theme == "white" else (10, 132, 255)
+    accent = (8, 120, 237) if theme == "white" else (10, 132, 255)
     for edge in (64, 88):
         if max(sum(pixel(x, y) == accent for x in range(15, 165))
                for y in range(edge - 1, edge + 2)) < 145:
@@ -108,31 +108,31 @@ def file_filter_errors(image, scale, theme):
     if round(image.width / scale) != 1180 or round(image.height / scale) != 740:
         yield "file filter fixture needs the standard desktop viewport"
         return
-    accent = (0, 122, 255) if theme == "white" else (10, 132, 255)
+    accent = (8, 120, 237) if theme == "white" else (10, 132, 255)
 
     def pixel(x, y):
         return image.getpixel((round(x * scale), round(y * scale)))[:3]
 
-    for label, top, bottom in (("result", 137, 158), ("filter", 680, 705)):
+    for label, top, bottom in (("result", 175, 196), ("filter", 42, 67)):
         for edge in (top, bottom):
             if max(sum(pixel(x, y) == accent for x in range(16, 214))
                    for y in range(edge - 1, edge + 2)) < 185:
                 yield f"missing {label} focus edge near {edge}"
 
-    paper = pixel(100, 690)
+    paper = pixel(100, 52)
     for label, left, right, minimum in (("search icon", 12, 30, 7),
                                          ("query", 31, 61, 12),
                                          ("result count", 186, 200, 3),
                                          ("clear button", 202, 218, 6)):
         visible = sum(any(max(abs(a - b) for a, b in zip(pixel(x, y), paper)) > 48
-                          for y in range(684, 702)) for x in range(left, right))
+                          for y in range(46, 64)) for x in range(left, right))
         if visible < minimum:
             yield f"missing sidebar {label}"
 
 
 def composition_errors(image, scale, theme):
     """The candidate is view-local, so the buffer assertions alone cannot see it."""
-    accent = (0, 122, 255) if theme == "white" else (10, 132, 255)
+    accent = (8, 120, 237) if theme == "white" else (10, 132, 255)
     rows = []
     for y in range(round(49 * scale), round(61 * scale)):
         xs = [x for x in range(round(118 * scale), round(240 * scale))
@@ -236,32 +236,33 @@ def review_button_errors(image, scale, state):
 
 def switch_errors(image, scale, theme, state):
     """Inspect enabled and disabled controls after motion settles."""
-    paper = (252, 252, 253) if theme == "white" else (16, 19, 25)
-    accent = (0, 122, 255) if theme == "white" else (10, 132, 255)
-    # The on-screen switch is 34 by 18 pt. A 14 pt white knob moves 16 pt.
+    paper = (255, 255, 255) if theme == "white" else (16, 19, 25)
+    accent = (8, 120, 237) if theme == "white" else (10, 132, 255)
+    # Settings uses a 39 by 22 pt track with an 18 pt knob and 17 pt travel.
     file_settings = state in {"recovery-settings", "clips-settings"}
-    left = round(image.width / 2 + (343.5 if file_settings else 344.5) * scale)
-    tracks = ([(-61, state == "recovery-settings"), (-15, state == "clips-settings")]
-              if file_settings else [(i * 62 - 145, i == 1) for i in range(5)])
+    left = round(image.width / 2 + 352.5 * scale)
+    tracks = ([(-77.5, state == "recovery-settings"), (-31.5, False),
+               (14.5, state == "clips-settings")] if file_settings
+              else [(i * 62 - 161.5, i in (1, 3, 4)) for i in range(7)])
     for row, (offset, enabled) in enumerate(tracks):
         y = round(image.height / 2 + offset * scale)
         start = left - round(5 * scale)
-        colors = [image.getpixel((start + i, y))[:3] for i in range(round(44 * scale))]
-        track = colors[round((14 if enabled else 30) * scale)]
+        colors = [image.getpixel((start + i, y))[:3] for i in range(round(49 * scale))]
+        track = colors[round((16 if enabled else 33) * scale)]
         span = [i for i, color in enumerate(colors) if color != paper]
-        white = [i for i, color in enumerate(colors) if color == (255, 255, 255)]
-        if not span or abs(len(span) - 34 * scale) > 2 or (track == accent) != enabled:
+        # White paper matches the knob. Only count white inside the track.
+        white = [i for i in range(round(5 * scale), round(44 * scale))
+                 if colors[i] == (255, 255, 255)]
+        if not span or abs(span[-1] - span[0] + 1 - 39 * scale) > 2 or (track == accent) != enabled:
             yield f"switch {row + 1} has a clipped or incorrectly colored track"
-        if (not white or abs(len(white) - 14 * scale) > 2
-                or abs((white[0] + white[-1] + 1) / 2 - (30 if enabled else 14) * scale) > 1):
+        if (not white or abs(len(white) - 18 * scale) > 2
+                or abs((white[0] + white[-1] + 1) / 2 - (33 if enabled else 16) * scale) > 1):
             yield f"switch {row + 1} has an incorrect knob diameter or position"
         blended = sum(color not in (paper, track, (255, 255, 255)) for color in colors)
         if blended > 8:
             yield f"switch {row + 1} has {blended} blended pixels on its center line"
         if scale == 2:
-            # The 2x fixture centers the 18 pt track half a point above
-            # the text baseline reference. Test arcs as well as flat edges.
-            yield from switch_contour(image, left, y - 1, row, enabled, track, paper)
+            yield from switch_contour(image, left, y, row, enabled, track, paper)
 
 
 def switch_contour(image, x, y, row, enabled, track, paper):
@@ -269,11 +270,11 @@ def switch_contour(image, x, y, row, enabled, track, paper):
         return image.getpixel((x + i, y + j))[:3]
 
     edge_count = 0
-    for j in range(-21, 21):
-        for i in range(-3, 71):
+    for j in range(-25, 25):
+        for i in range(-3, 81):
             pixel = sample(i, j)
-            rim = hypot(max(0, abs(i + .5 - 34) - 16), j + .5) - 18
-            knob = hypot(i + .5 - (50 if enabled else 18), j + .5) - 14
+            rim = hypot(max(0, abs(i + .5 - 39) - 17), j + .5) - 22
+            knob = hypot(i + .5 - (56 if enabled else 22), j + .5) - 18
             distance = min(abs(rim), abs(knob))
             ideal = paper if rim > 0 else (track if knob > 0 else (255, 255, 255))
             if pixel != ideal and distance > 1:
@@ -294,10 +295,12 @@ def transfer_errors(image, scale):
     radius = round(8 * scale)
     centers = []
     for side in (-1, 1):
-        x = center + round(side * 11 * scale)
+        x = center + round(side * 14 * scale)
         marks = []
         for y in range(round(110 * scale), image.height - round(50 * scale)):
-            background = image.getpixel((center, y))[:3]
+            # Compare with the fill of this particular button. The center
+            # of the strip can show the connector or the chrome behind it.
+            background = image.getpixel((x - radius, y))[:3]
             def ink(px):
                 return int(max(abs(a - b) for a, b in zip(
                     image.getpixel((px, y))[:3], background)) >= 37)
@@ -359,31 +362,31 @@ def dense_errors(image, scale, unified):
     for y in range(round(118 * scale), bottom):
         r1, g1, _ = pixels[left, y][:3]
         r2, g2, _ = pixels[right, y][:3]
-        removed = r1 - g1 >= 8
-        added = g2 - r2 >= 8
-        if unified:
-            state = "removed" if removed else "added" if added else "same"
-        else:
-            if removed != added:
-                yield "changed rows in the two panes do not line up"
-                return
-            state = "change" if removed else "same"
+        # A paired edit is red on both sides. In Unified its two rows
+        # form one contiguous band twice the height of a context row.
+        changed = r1 - g1 >= 8
+        if changed != (r2 - g2 >= 8):
+            yield "changed rows do not span both samples"
+            return
+        state = "change" if changed else "same"
         if bands and bands[-1][0] == state:
             bands[-1][2] = y
         else:
             bands.append([state, y, y])
-    pattern = ["removed", "added", "same"] if unified else ["change", "same"]
-    if len(bands) < 12 or any(pattern[(pattern.index(a[0]) + 1) % len(pattern)] != b[0]
-                              for a, b in zip(bands, bands[1:])):
+    if len(bands) < 12:
         yield "unchanged rows were grouped into the surrounding changes"
         return
-    if not all(14 <= (b - a + 1) / scale <= 27 for _, a, b in bands[1:-1]):
-        yield "inconsistent height of a changed or unchanged row"
+    for kind, start, end in bands[1:-1]:
+        rows = 2 if unified and kind == "change" else 1
+        if not 14 <= (end - start + 1) / (scale * rows) <= 27:
+            yield "inconsistent height of a changed or unchanged row"
     if unified:
-        if [b[0] for b in bands[-2:]] != ["removed", "added"]:
+        kind, start, end = bands[-1]
+        if kind != "change" or not 40 <= (end - start + 1) / scale <= 48:
             yield "missing final unified edit"
-        accent = (0, 122, 255) if sum(pixels[right, round(80 * scale)][:3]) > 384 else (10, 132, 255)
-        if not all(pixels[round(scale), (a + b) // 2][:3] == accent for _, a, b in bands[-2:]):
+        accent = (8, 120, 237) if sum(pixels[right, round(80 * scale)][:3]) > 384 else (10, 132, 255)
+        if not all(pixels[round(scale), start + round((end-start)*position)][:3] == accent
+                   for position in (.25, .75)):
             yield "missing selected change indicator at the end of the unified view"
     else:
         if bands[-1][0] != "change":
@@ -391,7 +394,7 @@ def dense_errors(image, scale, unified):
         for _, start, end in [b for b in bands if b[0] == "change"][1:-1]:
             # Both arrow icons must be painted next to each changed row.
             for direction in (-1, 1):
-                center = image.width // 2 + round(11 * direction * scale)
+                center = image.width // 2 + round(14 * direction * scale)
                 background = pixels[center, start][:3]
                 if not any(max(abs(c - b) for c, b in zip(pixels[x, y][:3], background)) > 55
                            for x in range(center - round(6 * scale), center + round(6 * scale))
@@ -402,7 +405,7 @@ def dense_errors(image, scale, unified):
 
 def gutter_errors(image, scale):
     """Seven-digit numbers must have visible ink with room for a +/- marker."""
-    for x in (0, (image.width + round(44 * scale)) // 2):
+    for x in (0, (image.width + round(56 * scale)) // 2):
         def ink(column):
             for y in range(round(116 * scale), round(180 * scale)):
                 rgb = image.getpixel((x + column, y))[:3]
@@ -419,10 +422,10 @@ def code_color_errors(image, scale, theme, state):
     """Look below the toolbar and inside each pane, excluding file icons."""
     if theme == "white":
         tokens = ((0, 117, 220), (0, 138, 124), (180, 89, 24), (94, 131, 105))
-        changes = ((255, 230, 233), (224, 250, 227))
+        changed = (255, 233, 237)
     else:
         tokens = ((117, 207, 251), (131, 226, 214), (245, 187, 134), (170, 183, 199))
-        changes = ((47, 37, 44), (29, 46, 43))
+        changed = (47, 37, 44)
     split = state == "code-review"
     for side in range(2 if split else 1):
         box = (100+side*610, 125, 550+side*610, 660)
@@ -431,15 +434,13 @@ def code_color_errors(image, scale, theme, state):
         for label, ink in zip(("keywords", "types", "strings", "comments"), tokens):
             if counts.get(ink, 0) < 120*scale**2:
                 yield f"pane {side+1} lost {label}"
-        if state != "code-window":
-            for color in ([changes[side]] if split else changes):
-                if counts.get(color, 0) < 2000*scale**2:
-                    yield f"pane {side+1} lost change shading"
+        if state != "code-window" and counts.get(changed, 0) < 2000*scale**2:
+            yield f"pane {side+1} lost paired change shading"
 
 
 def changed_row_errors(image, scale, theme):
     """The final, changed row must span both panes and retain its insertion caret."""
-    width = image.width // 2 - round(22 * scale)
+    width = image.width // 2 - round(28 * scale)
     bottom = image.height - round(36 * scale)
     # Sample blank space past the longest line on both sides.
     left = round(width * 0.84)
@@ -451,16 +452,16 @@ def changed_row_errors(image, scale, theme):
         r2, g2, _ = pixels[right, y][:3]
         # These fixtures end with one independent single-line edit on
         # each side. Checking only the overlap hides an oversized target.
-        removed, added = r1 - g1 >= 8, g2 - r2 >= 8
-        if removed != added:
+        changed_left, changed_right = r1 - g1 >= 8, r2 - g2 >= 8
+        if changed_left != changed_right:
             yield "last change includes an unrelated row in just one pane"
             return
-        if removed:
+        if changed_left:
             rows.append(y)
     if not 14 <= len(rows) / scale <= 26 or rows[-1] - rows[0] + 1 != len(rows):
         yield "last change has missing, fragmented or oversized shading"
         return
-    accent = (0, 122, 255) if theme == "white" else (10, 132, 255)
+    accent = (8, 120, 237) if theme == "white" else (10, 132, 255)
     if not any(sum(pixels[x, y][:3] == accent for y in rows) >= 10 * scale
                for x in range(image.width - width + round(100 * scale), right)):
         yield "missing caret on the changed line"
@@ -503,7 +504,7 @@ def appearance_errors(image, scale, theme, state):
     def color(x, y):
         return image.getpixel((round(x * scale), round(y * scale)))[:3]
 
-    light = (252, 252, 253)
+    light = (255, 255, 255)
     dark = (16, 19, 25)
     if state in {"warning-duplicate", "warning-private", "warning-long", "warning-detail"}:
         width = round(image.width / scale)
@@ -534,8 +535,9 @@ def appearance_errors(image, scale, theme, state):
     if state == "palette":
         # Mac fixture at 1180 x 740 logical points. Check real backing pixels
         # inside all six keycaps, independently of AppKit menu assertions.
-        border = (198, 204, 210) if theme == "white" else (70, 77, 90)
-        for index in range(6):
+        border = (195, 202, 213) if theme == "white" else (70, 77, 90)
+        # Preview Formatting has no shortcut. Indentation is the seventh row.
+        for index in (0, 1, 2, 3, 4, 6):
             y = 165 + index * 32
             if sum(color(x, y) == border for x in range(780, 829)) < 25:
                 yield f"missing shortcut border on formatting row {index + 1}"
@@ -551,45 +553,46 @@ def appearance_errors(image, scale, theme, state):
         # Three selected records, then an independent change. Leave .95
         # and the spaces between columns clear on both versions of each row.
         unified = state == "compare-prices-unified"
-        colors = ([(161, 57, 69), (34, 114, 66)] if theme == "white"
-                  else [(241, 154, 164), (113, 212, 154)])
-        for side, ink in enumerate(colors):
-            first = 366 if unified else 331 + 612 * side
-            top = 194 + side * 66 if unified else 187
+        # Both records changed. Green is reserved for one-sided entries.
+        ink = (161, 57, 69) if theme == "white" else (241, 154, 164)
+        for side in range(1 if unified else 2):
+            first = 366 if unified else 331 + 618 * side
+            top = 194 if unified else 187
             active = {top + row * (22 if unified else 20) + pixel
-                      for row in range(3) for pixel in (0, 1)}
-            inactive = 393 + side * 22 if unified else 308
+                      for row in range(6 if unified else 3) for pixel in (0, 1)}
+            inactive = {393, 415} if unified else {308}
             expected = {first + col + pixel for col in (0, 99) for pixel in range(18)}
             # The open menu starts below the second record on the left.
             bottom = 213 if state == "compare-parts" and side == 0 else 418
             for y in range(164, bottom):
                 marks = {x for x in range(first - 7, first + 122) if color(x, y) == ink}
-                if marks != (expected if y in active or y == inactive else set()):
+                if marks != (expected if y in active or y in inactive else set()):
                     yield f"wrong price or quantity marks on side {side} at y={y}"
                     break
     if state in {"compare-wide", "compare-wide-unified"}:
         # Price and quantity each change two digits. Leave the shared
         # prefix, decimal part, currency and label between them unmarked.
         unified = state == "compare-wide-unified"
-        colors = ([(161, 57, 69), (34, 114, 66)] if theme == "white"
-                  else [(241, 154, 164), (113, 212, 154)])
-        for side, ink in enumerate(colors):
-            columns = range(120, 1100) if unified else range(80 + 612 * side, 545 + 612 * side)
+        # Both records changed. Green is reserved for one-sided entries.
+        ink = (161, 57, 69) if theme == "white" else (241, 154, 164)
+        for side in range(1 if unified else 2):
+            columns = range(120, 1100) if unified else range(80 + 618 * side, 545 + 618 * side)
             rows = range(200, 290) if unified else range(260, 330)
             strokes = [(x, y) for x in columns for y in rows if color(x, y) == ink]
-            first = 518 if unified else 288 + 612 * side
+            first = 518 if unified else 288 + 618 * side
             painted = {x for x, _ in strokes}
             starts = sorted(x for x in painted if x - 1 not in painted)
             ends = sorted(x + 1 for x in painted if x + 1 not in painted)
-            if (len(starts) != 2 or len({y for _, y in strokes}) != 2
+            lines = 4 if unified else 2
+            if (len(starts) != 2 or len({y for _, y in strokes}) != lines
                     or any(abs(x - expected) > 1 for x, expected in zip(starts, (first, first + 198)))
                     or any(not 16 <= b - a <= 20 for a, b in zip(starts, ends))
-                    or len(strokes) != 2 * len(painted)):
+                    or len(strokes) != lines * len(painted)):
                 yield f"expected separate price and quantity underlines on side {side}"
     if state in {"compare", "split", "compare-swap", "compare-input"}:
         # In wide panes the two 1:1 positions must match exactly. Moving
         # only one caret should produce different labels on the next frame.
-        top, end = (36, 590) if state == "split" else (76, 568)
+        top, end = (36, 590) if state == "split" else (76, 562)
         positions = []
         for dx in (0, 1180 - end):
             background = color(end - 35 + dx, top + 5)
@@ -607,7 +610,7 @@ def appearance_errors(image, scale, theme, state):
             yield "painted pane positions do not match the fixture carets"
         if state == "compare":
             blue = sum(color(x, y)[2] - color(x, y)[0] > 90
-                       for x in range(456, 480) for y in range(46, 66))
+                       for x in range(568, 590) for y in range(46, 66))
             if blue < 35:
                 yield "missing side-by-side mode icon"
     if state in {"compare-compact", "split-compact"}:
@@ -621,7 +624,7 @@ def appearance_errors(image, scale, theme, state):
             yield "divider retained its hover after moving away from the pointer"
         # Same stem and file type. Both environment names must be painted
         # after the shared stem. Focus returns to the left pane.
-        accent = (0, 122, 255) if theme == "white" else (10, 132, 255)
+        accent = (8, 120, 237) if theme == "white" else (10, 132, 255)
         top, distance = (144, 321) if state == "compare-compact" else (36, 301)
         if ([color(249, y) == accent for y in range(top + 29, top + 33)] != [False, True, True, False]
                 or any(color(249 + distance, y) == accent for y in (top + 30, top + 31))):
@@ -649,11 +652,11 @@ def appearance_errors(image, scale, theme, state):
     if state == "compare-swap":
         # The two panes share a filename. Check the painted folder suffixes
         # and the single 2 pt focus indicator after swapping, in both themes.
-        accent = (0, 122, 255) if theme == "white" else (10, 132, 255)
+        accent = (8, 120, 237) if theme == "white" else (10, 132, 255)
         if ([color(55, y) == accent for y in range(105, 109)] != [False, True, True, False]
                 or any(color(667, y) == accent for y in (106, 107))):
             yield "active underline did not follow the swapped file"
-        different = sum(color(x, y) != color(x + 612, y)
+        different = sum(color(x, y) != color(x + 618, y)
                         for x in range(165, 236) for y in range(82, 102))
         if different < 90:
             yield "two same-name files have indistinguishable pane headers"
@@ -1230,7 +1233,7 @@ def verify_native(binary, input_only=False, appearance_only=False):
                     if state == "everywhere":
                         # Each of the eight visible rows contains "shipment".
                         # Check the preview and the independent detail column.
-                        gold = (246, 233, 187) if theme == "white" else (84, 68, 34)
+                        gold = (255, 237, 170) if theme == "white" else (84, 68, 34)
                         for row in range(8):
                             top = 157 + 32 * row
                             if matches_in((319, top, 715, top+32), gold) < 200:
@@ -1258,7 +1261,7 @@ def verify_native(binary, input_only=False, appearance_only=False):
                     # The primary selection is native. The other five have a
                     # left-hand caret and either a fill or a thin underline.
                     scale = float(records[-1][0])
-                    accent, fill = (((0, 122, 255), (159, 202, 255)) if theme == "white"
+                    accent, fill = (((8, 120, 237), (159, 202, 255)) if theme == "white"
                                     else ((10, 132, 255), (48, 90, 134)))
                     log_view = state == "multi-log"
                     left, width, step = (201, 36, 100) if log_view else (165, 45, 20)
@@ -1297,7 +1300,7 @@ def verify_native(binary, input_only=False, appearance_only=False):
                     # Check the actual painted indicator, independent of widget geometry.
                     # A stale frame after an interrupted transition leaves multiple spans.
                     scale = float(records[-1][0])
-                    accent = (0, 122, 255) if theme == "white" else (10, 132, 255)
+                    accent = (8, 120, 237) if theme == "white" else (10, 132, 255)
                     y = round(34 * scale)
                     xs = [x for x in range(image.width) if image.getpixel((x, y))[:3] == accent]
                     if xs:
@@ -1399,14 +1402,14 @@ def verify_native(binary, input_only=False, appearance_only=False):
                     # In this fixture the current Find result is on the active line
                     # and the previous match is one row above. Check painted pixels.
                     scale = float(records[-1][0])
-                    selected, other = (((159, 202, 255), (246, 233, 187)) if theme == "white"
+                    selected, other = (((159, 202, 255), (255, 237, 170)) if theme == "white"
                                        else ((48, 90, 134), (84, 68, 34)))
                     for label, expected, top in (("current", selected, 269), ("other", other, 249)):
                         box = tuple(round(v * scale) for v in (312, top, 425, top + 18))
                         colors = dict((rgb, n) for n, rgb in image.crop(box).convert("RGB").getcolors(100000))
                         if colors.get(expected, 0) < 300 * scale * scale:
                             errors.append(f"{name} missing {label} Find highlight on editor line")
-                    paper = (252, 252, 253) if theme == "white" else (16, 19, 25)
+                    paper = (255, 255, 255) if theme == "white" else (16, 19, 25)
                     if image.getpixel((image.width//2, image.height*9//10))[:3] != paper:
                         errors.append(f"{name} editor paper differs from {paper}")
         if len(sizes) > 1:

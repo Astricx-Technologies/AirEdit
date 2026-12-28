@@ -32,12 +32,8 @@ impl Editor {
             Some("Table editing is unavailable in private tabs.")
         } else if d.large.is_some() {
             Some("Use Edit Entire File before opening a paged table.")
-        } else if d.read_only {
-            Some("Choose an editable source to open a table.")
         } else if self.documents.len() + self.pending.len() >= documents::MAX_TABS {
             Some("Close a tab to make room for the table.")
-        } else if self.ui.split() {
-            Some("Close split view before opening a table.")
         } else {
             None
         };
@@ -47,14 +43,8 @@ impl Editor {
         }
         let name = format!("Table · {}", d.name);
         let first = d.buffer.range(0..d.buffer.len().min(1024));
-        let sep = if d.name.to_lowercase().ends_with(".tsv")
-            || (!d.name.to_lowercase().ends_with(".csv")
-                && first.lines().next().is_some_and(|s| s.contains('\t')))
-        {
-            b'\t'
-        } else {
-            b','
-        };
+        let sep = crate::workbench::grid::detect_separator(&d.name, &first);
+        let read_only = d.read_only;
         let id = self.next_id();
         let (page, mut grid) = crate::workbench::grid::create(
             &self.ui.window,
@@ -63,11 +53,12 @@ impl Editor {
             id,
             source,
             sep,
+            read_only,
         );
         if let Err(e) = grid.refresh(id, &self.document().buffer, self.sender) {
-            page.close(&mut self.ui.window);
+            // Leave the separator chooser available after a parse error.
+            // The empty grid is guarded by its missing source revision.
             self.ui.notice(&e);
-            return;
         }
         self.grids.insert(id, grid);
         self.mount_identified_page(id, name, page);
@@ -125,6 +116,15 @@ impl Editor {
         let Some(grid) = self.grids.get_mut(&id) else {
             return;
         };
+        if self
+            .documents
+            .iter()
+            .find(|d| d.id == grid.source)
+            .is_none_or(|d| d.read_only || d.private)
+        {
+            self.ui.notice("This table is read-only.");
+            return;
+        }
         let ticket = match grid.request() {
             Ok(ticket) => ticket,
             Err(message) => {

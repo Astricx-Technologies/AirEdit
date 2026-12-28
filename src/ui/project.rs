@@ -261,7 +261,6 @@ impl Project {
                 let glyph = match index {
                     0 if data.expandable() => Control::ExpandAll,
                     0 => Control::CollapseAll,
-                    _ if pin => Control::Pin,
                     _ => Control::Reveal,
                 };
                 if pin || appearance::hovered(b) || b.value() {
@@ -911,9 +910,13 @@ impl Project {
         let header = header + self.name.place(x, header, width, p, true);
         let bar_height = if h - header >= 100 { 38 } else { 0 };
         self.filter
-            .place(x, header, h - bar_height, width, p, bar_height > 0);
-        self.table
-            .resize(x, header, width, (h - header - bar_height).max(1));
+            .place(x, header + bar_height, header, width, p, bar_height > 0);
+        self.table.resize(
+            x,
+            header + bar_height,
+            width,
+            (h - header - bar_height).max(1),
+        );
         if self.visible && self.filter.focus_on_open && bar_height > 0 {
             self.focus_filter();
         }
@@ -948,7 +951,7 @@ fn update_hint(button: &mut Button, index: usize, data: &Entries) {
     let title = match index {
         0 if data.expandable() => "Expand all folders",
         0 => "Collapse all folders",
-        _ if data.follow => "Unpin active file",
+        _ if data.follow => "Stop following active file",
         _ => "Reveal and follow active file",
     };
     name_icon_button(button, title, title);

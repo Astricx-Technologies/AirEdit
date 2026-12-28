@@ -94,6 +94,10 @@ pub struct Draft<T = String> {
     pub format: Format,
     pub stamp: Option<DiskStamp>,
     pub language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<bool>,
+    #[serde(default)]
+    pub sql_dialect: crate::tools::SqlDialect,
     pub cursor: i32,
     #[serde(default)]
     pub large_page: Option<u64>,
@@ -112,6 +116,43 @@ pub struct Workspace {
     pub paths: Vec<(PathBuf, i32)>,
     pub selected: PathBuf,
     pub split: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<WorkspaceLayout>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct WorkspaceLayout {
+    pub explorer: bool,
+    pub inspector: bool,
+    pub compact: bool,
+    pub minimap: bool,
+    pub quick_actions: bool,
+    pub pins: u16,
+    pub order: Vec<usize>,
+    pub comparison: Option<PathBuf>,
+    pub find: Option<String>,
+}
+
+#[cfg(test)]
+#[test]
+fn workspace_layout_round_trips_without_changing_old_workspaces() {
+    let mut group: Workspace = serde_json::from_str(
+        r#"{"name":"daily","paths":[],"selected":"b","root":null,"split":null}"#,
+    )
+    .unwrap();
+    assert!(group.layout.is_none());
+    group.layout = Some(WorkspaceLayout {
+        comparison: Some("a".into()),
+        find: Some("invoice".into()),
+        order: vec![1, 0],
+        ..Default::default()
+    });
+    let restored: Workspace = serde_json::from_slice(&serde_json::to_vec(&group).unwrap()).unwrap();
+    let layout = restored.layout.unwrap();
+    assert_eq!(layout.find.as_deref(), Some("invoice"));
+    assert_eq!(layout.order, [1, 0]);
+    assert_eq!(layout.comparison, Some("a".into()));
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -132,10 +173,17 @@ pub struct WindowSettings {
     pub auto_indent: Option<bool>,
     pub pair_brackets: bool,
     pub show_whitespace: bool,
+    pub disable_word_highlight: bool,
+    pub disable_paste_hints: bool,
     pub indent_guides: bool,
     pub profile: Profile,
     pub shortcuts: Vec<(String, String)>,
     pub word_wrap: bool,
+    #[serde(rename = "recent_first")]
+    pub recent_tabs: bool,
+    pub quick_actions: Option<bool>,
+    pub toolbar_pins: u16,
+    pub toolbar_order: Vec<usize>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -151,6 +199,7 @@ pub struct Session<T = String> {
     pub split_editor: bool,
     pub capture_key: Option<char>,
     pub snippets: Vec<(String, String)>,
+    pub language_rules: Vec<crate::languages::ProjectRule>,
     pub root: Option<PathBuf>,
     pub active: usize,
     pub tabs: Vec<Draft<T>>,
@@ -195,6 +244,18 @@ impl<T> Draft<T> {
 }
 
 const MAX_VIEW: u64 = 512 * 1024;
+#[test]
+fn old_window_settings_and_new_pins_round_trip() {
+    let mut view: WindowSettings = serde_json::from_str("{}").unwrap();
+    assert_eq!(view.toolbar_pins, 0);
+    assert_eq!(view.quick_actions, None);
+    view.quick_actions = Some(true);
+    view.toolbar_pins = 0b1001101;
+    let next: WindowSettings = serde_json::from_slice(&serde_json::to_vec(&view).unwrap()).unwrap();
+    assert_eq!(next.toolbar_pins, 0b1001101);
+    assert_eq!(next.quick_actions, Some(true));
+}
+
 impl WindowSettings {
     pub(crate) fn code_size(&self) -> i32 {
         self.editor_size
@@ -303,6 +364,7 @@ impl WindowSettings {
 pub struct Storage {
     _lock: std::sync::Arc<File>,
     path: PathBuf,
+    secondary: bool,
 }
 
 // Read preferences and prepare the font while the toolkit starts. Only
@@ -328,10 +390,25 @@ pub enum Startup {
         inherit: bool,
         worker: Reader<PreparedView>,
     },
+    Extra {
+        recover: bool,
+        inherit: bool,
+        worker: Reader<OpenedSession>,
+    },
     Primary(Reader<OpenedSession>),
 }
 
 impl Startup {
+    pub fn extra(recover: bool, inherit: bool) -> Self {
+        Self::Extra {
+            recover,
+            inherit,
+            worker: std::thread::Builder::new()
+                .name("window-recovery".into())
+                .spawn(move || Storage::extra(recover, inherit))
+                .ok(),
+        }
+    }
     pub fn begin(
         demo: bool,
         independent: bool,
@@ -378,6 +455,22 @@ impl Startup {
                     },
                 )
             }
+            Self::Extra {
+                recover,
+                inherit,
+                worker,
+            } => match finish_read(worker, || Storage::extra(recover, inherit)) {
+                Ok((storage, session, font)) => {
+                    if let Some(font) = font {
+                        font.install();
+                    }
+                    (Some(storage), session)
+                }
+                Err(error) => {
+                    warnings.push(format!("{error} · This window has no recovery."));
+                    (None, Session::default())
+                }
+            },
             Self::Primary(worker) => {
                 let restored = finish_read(worker, || Storage::restore(None));
                 match restored {
@@ -542,7 +635,66 @@ impl Storage {
         Ok(Self {
             _lock: std::sync::Arc::new(lock),
             path: directory.join("session.json"),
+            secondary: false,
         })
+    }
+
+    fn extra(recover: bool, inherit: bool) -> io::Result<OpenedSession> {
+        let base = state_dir().ok_or_else(|| files::invalid("Missing profile directory"))?;
+        let (view, font) = WindowSettings::independent(inherit)?;
+        let storage = Self::reserve_window(&base, recover)?;
+        let session = if recover {
+            storage.load()?
+        } else {
+            Session {
+                view,
+                ..Session::default()
+            }
+        };
+        Ok((storage, session, font))
+    }
+
+    // Locks last until the last in-flight checkpoint completes. A new window
+    // never reuses a draft, even after a crash or a damaged session file.
+    fn reserve_window(base: &std::path::Path, recover: bool) -> io::Result<Self> {
+        fs::create_dir_all(base)?;
+        let mut candidates: Vec<_> = (1..=12).map(|n| base.join(format!("window-{n}"))).collect();
+        if recover {
+            candidates.sort_by_cached_key(|dir| {
+                std::cmp::Reverse(
+                    dir.join("session.json")
+                        .symlink_metadata()
+                        .and_then(|m| m.modified())
+                        .ok(),
+                )
+            });
+        }
+        for dir in candidates {
+            if !recover
+                && let Err(e) = fs::create_dir(&dir)
+                && e.kind() != io::ErrorKind::AlreadyExists
+            {
+                return Err(e);
+            }
+            if !dir
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.file_type().is_dir())
+            {
+                continue;
+            }
+            let Ok(mut store) = Self::open_in(dir) else {
+                continue;
+            };
+            if recovery_entry(&store.path).is_ok_and(|entry| entry.is_some() == recover) {
+                store.secondary = true;
+                return Ok(store);
+            }
+        }
+        Err(files::invalid(if recover {
+            "No closed window has recoverable drafts"
+        } else {
+            "All additional recovery slots are in use. Recover a closed window and save its drafts"
+        }))
     }
 
     pub fn load(&self) -> io::Result<Restored> {
@@ -618,6 +770,18 @@ impl Storage {
     }
 
     pub(crate) fn checkpoint(&self, session: Session<impl Serialize>) -> io::Result<()> {
+        if self.secondary
+            && !session
+                .tabs
+                .iter()
+                .any(|d| d.text.is_some() || d.review.is_some() || d.sheet.is_some())
+        {
+            // Only retire this locked window's checkpoint once no drafts remain.
+            if recovery_entry(&self.path)?.is_some() {
+                fs::remove_file(&self.path)?;
+            }
+            return Ok(());
+        }
         self.checkpoint_limited(session, MAX_STATE_BYTES)
     }
 
@@ -675,7 +839,9 @@ impl Storage {
             Ok(())
         })?;
         // Never make a successful recovery checkpoint depend on this cache.
-        if let Err(error) = session.view.cache(&self.path.with_file_name("window.json")) {
+        if !self.secondary
+            && let Err(error) = session.view.cache(&self.path.with_file_name("window.json"))
+        {
             eprintln!("Could not refresh independent window settings: {error}");
         }
         Ok(())
@@ -683,6 +849,9 @@ impl Storage {
 }
 
 static PORTABLE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+pub fn is_portable() -> bool {
+    PORTABLE.get().is_some()
+}
 pub fn portable() -> io::Result<()> {
     let dir = env::current_exe()?.with_file_name("AirEditData");
     if dir.is_symlink() {
@@ -982,6 +1151,30 @@ mod tests {
         assert_eq!(warnings, ["Using default settings. missing view"]);
     }
 
+    #[test]
+    fn separate_recovery_requires_explicit_reopen_and_keeps_other_windows_locked() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path();
+        let primary = Storage::open_in(base.into()).unwrap();
+        let first = Storage::reserve_window(base, false).unwrap();
+        let path = first.path.clone();
+        fs::write(&path,r#"{"tabs":[{"name":"Notes","cursor":0,"text":"draft","path":null,"format":{"encoding":"Utf8","line_ending":"Lf","mixed":false}}]}"#).unwrap();
+        assert!(Storage::reserve_window(base, true).is_err());
+        drop(first);
+        let second = Storage::reserve_window(base, false).unwrap();
+        assert_ne!(second.path, path);
+        let resumed = Storage::reserve_window(base, true).unwrap();
+        assert_eq!(resumed.path, path);
+        assert_eq!(
+            resumed.load().unwrap().tabs[0].text.as_deref(),
+            Some("draft")
+        );
+        resumed.checkpoint(Session::<String>::default()).unwrap();
+        assert!(!path.exists());
+        assert!(primary.load().unwrap().tabs.is_empty());
+        drop(resumed);
+        assert_eq!(Storage::reserve_window(base, false).unwrap().path, path);
+    }
     #[test]
     fn independent_window_reads_only_preferences_even_with_a_locked_large_session() {
         let dir = tempfile::tempdir().unwrap();

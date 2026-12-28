@@ -26,6 +26,7 @@ mod language_service;
 mod languages;
 mod large;
 mod launch;
+mod media;
 mod merge;
 mod motion;
 mod multicursor;
@@ -114,6 +115,7 @@ fn main() -> ExitCode {
     let mut profile_startup = false;
     let mut paths = Vec::new();
     let mut inherit = false;
+    let mut recover_window = false;
     let (mut independent, mut wait, mut stdin, mut literal) = (false, false, false, false);
     for argument in args {
         if literal {
@@ -129,6 +131,9 @@ fn main() -> ExitCode {
             wait = true;
         } else if argument == "--inherit-view" && independent {
             inherit = true;
+        } else if argument == "--recover-window" {
+            independent = true;
+            recover_window = true;
         } else if argument == "--new-window" {
             independent = true;
         } else if argument == "--stdin" || argument == "-" {
@@ -147,7 +152,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         } else if argument == "--help" {
             println!(
-                "AirEdit [--portable] [--new-window] [--wait] [--stdin | -] [--demo | --version | --third-party-licenses | --benchmark-editor] [FILE or FOLDER ...]"
+                "AirEdit [--portable] [--new-window | --recover-window] [--wait] [--stdin | -] [--demo | --version | --third-party-licenses | --benchmark-editor] [FILE or FOLDER ...]"
             );
             return ExitCode::SUCCESS;
         } else {
@@ -209,7 +214,11 @@ fn main() -> ExitCode {
     initial.truncate(session::MAX_TABS);
     let opening = initial.len();
     let (reader, notify) = launch::Reader::start(initial);
-    let startup = session::Startup::begin(demo, independent || wait, inherit && !stdin, notify);
+    let startup = if independent && !demo && !wait && !stdin {
+        session::Startup::extra(recover_window, inherit)
+    } else {
+        session::Startup::begin(demo, independent || wait, inherit && !stdin, notify)
+    };
     startup_mark("session scheduled");
     #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
     let preview = visual
@@ -319,11 +328,17 @@ fn main() -> ExitCode {
     // out the live widgets before that paint. Hold no borrow across wait().
     let state = std::rc::Rc::new(std::cell::RefCell::new(editor));
     let owner = std::rc::Rc::downgrade(&state);
+    #[cfg(all(windows, indexed_binding))]
+    let mut icon_dpi = icons::window_icons(&state.borrow().ui.window, 0);
     state
         .borrow_mut()
         .ui
         .window
-        .resize_callback(move |_, _, _, w, h| {
+        .resize_callback(move |_window, _, _, w, h| {
+            #[cfg(all(windows, indexed_binding))]
+            if w > 0 && h > 0 && _window.shown() {
+                icon_dpi = icons::window_icons(_window, icon_dpi);
+            }
             // A programmatic resize during message dispatch falls back to update().
             // Zero-sized minimize notifications must not collapse the panes.
             if w > 0

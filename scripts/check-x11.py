@@ -1045,7 +1045,8 @@ def compare_rules(binary, report, root, dark=False):
                 xdo("click", "1")
                 time.sleep(.25)
 
-            click(515, 55)
+            # The two line counters occupy the leading part of the toolbar.
+            click(648, 55)
             key("Home")
             key("Down")
             key("Down")
@@ -1054,7 +1055,7 @@ def compare_rules(binary, report, root, dark=False):
             screenshot(report, "mode")
             click(810, 212)
             fields = [("array", "/orders"), ("key", "id"), ("ignore", "date")]
-            accent = (10, 132, 255) if dark else (0, 122, 255)
+            accent = (10, 132, 255) if dark else (8, 120, 237)
             for index, (field, value) in enumerate(fields):
                 key("F6")
                 key("ctrl+a")
@@ -1213,7 +1214,83 @@ def table_paste(binary, report, root, dark=False):
             raise
 
 
-WORKFLOWS = {"keyboard": drive, "table": table_paste,
+def inspection(binary, report, root):
+    """Use the real command overlay and save a source after closing its preview."""
+    project = root / "preview checks"
+    project.mkdir()
+    config = project / "service.yaml"
+    config.write_text("service:\n  api_key: example\n  port: 443\n")
+    source = project / "picture.svg"
+    source.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160">'
+                      '<rect width="320" height="160" fill="#318267"/></svg>')
+    with child(binary, "--", project, config, cwd=root) as proc:
+        win = wait_window(EDITOR_TITLE)
+        xdo("windowactivate", "--sync", win)
+        time.sleep(1)
+        command("Inspect Configuration")
+        masked = screenshot(report, "masked-config")
+        x, y, w, h = window_geometry(win)
+        # Left of the picker the source should be fully covered.
+        patch = masked.crop((x + 10, y + 104, x + w // 5, y + h // 2))
+        key("Escape")
+        shown = screenshot(report, "config-source")
+        if patch.getbbox() is None or len(set(patch.getdata())) > 2:
+            raise RuntimeError("Source content visible behind masked configuration")
+        if len(set(shown.crop((x + 10, y + 60, x + w // 5, y + h // 2)).getdata())) < 4:
+            raise RuntimeError("Escape did not restore the editing surface")
+        command("Customize File Toolbar")
+        pick("Pin Compare with File")
+        key("ctrl+p")
+        pick("picture.svg")
+        command("Preview SVG")
+        image = screenshot(report, "svg-preview")
+        if sum(rgb == (49, 130, 103) for rgb in image.convert("RGB").getdata()) < 10000:
+            raise RuntimeError("Static SVG did not render")
+        key("ctrl+w")
+        time.sleep(.6)
+        screenshot(report, "svg-return")
+        print("Focused window after closing preview", xdo("getwindowname", active()), flush=True)
+        key("ctrl+a")
+        key("ctrl+c")
+        if contents() != source.read_text():
+            raise RuntimeError("Closing preview did not restore source focus")
+        key("ctrl+End")
+        xdo("type", "--delay", "30", "edited")
+        key("ctrl+s")
+        until(proc, lambda: source.read_text().endswith("</svg>edited"), "editing source after preview")
+        if "api_key: example" not in config.read_text():
+            raise RuntimeError("Masked inspection edited the source")
+
+
+def desktop_menus(binary, report, root):
+    """Verify that a round trip to a parent restores the correct menu item."""
+    source = root / "invoice.json"
+    original = '{"a":7,"b":5}'
+    source.write_text(original)
+    with child(binary, source) as proc:
+        win = wait_window(EDITOR_TITLE)
+        xdo("windowactivate", "--sync", win)
+        until(proc, lambda: active() == win, "focus JSON editor")
+        for name in ("search", "tools"):
+            key("alt+" + name[0])
+            screenshot(report, name)
+            key("Escape")
+        key("alt+e")
+        for letter in "for":
+            key(letter)
+        key("Right")
+        screenshot(report, "format")
+        key("Left")
+        key("Right")
+        key("Return")
+        time.sleep(.5)
+        key("ctrl+s")
+        until(proc, lambda: "\n" in source.read_text().strip(), "formatted JSON saved")
+        assert json.loads(original) == json.loads(source.read_text())
+        print("PASS Edit, Format, keyboard back, Format Document and Save")
+
+
+WORKFLOWS = {"menus": desktop_menus, "inspection": inspection, "keyboard": drive, "table": table_paste,
              "dark-table": lambda *args: table_paste(*args, dark=True),
              "special": special_paste,
              "dark-special": lambda *args: special_paste(*args, dark=True),

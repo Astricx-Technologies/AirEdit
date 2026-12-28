@@ -265,7 +265,7 @@ impl View {
         &self.path
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub fn focused_field(&self) -> Option<(&Input, String)> {
         (self.toolbar.input.has_focus()
             && crate::editor::focus::in_focus_order(&self.toolbar.input))
@@ -282,7 +282,7 @@ impl View {
         })
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub fn focused_cell(&self) -> Option<(usize, String)> {
         (self.canvas.has_focus() && crate::editor::focus::in_focus_order(&self.canvas)).then(|| {
             let s = self.sheet.borrow();

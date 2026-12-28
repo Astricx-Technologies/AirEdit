@@ -554,6 +554,9 @@ impl Page {
         format.set_tooltip("Format or minify the input");
         validate.set_tooltip("Check JSON syntax");
         copy.set_tooltip("Copy JSON output");
+        let mut export = button("Export", Some(Control::Export), ButtonLook::Quiet, colors);
+        export.set_tooltip("Save formatted output to a file…");
+        export.set_callback(move |_| sender.send(Message::ExportJson(id)));
         let mut close = action(
             "",
             Some(Control::Close),
@@ -566,7 +569,7 @@ impl Page {
         let mut left = ui::label("");
         let mut right = ui::label("");
         let mut status = themed_label("", colors);
-        caption(&mut left, "Input", colors, true);
+        caption(&mut left, "Input · Working copy", colors, true);
         caption(&mut right, "Formatted JSON", colors, true);
         let wrap = source.len() <= AUTO_WRAP_LIMIT;
         let mut input = CodePad::with_wrap(colors, Rc::new(Buffer::new(source, true)), wrap);
@@ -670,10 +673,25 @@ impl Page {
                 let short = narrow && h < 216;
                 let toolbar = if narrow && !short { 78 } else { 43 };
                 bar.resize(x, y, w, toolbar);
-                let tool_width = (w - 255).clamp(84, 174);
+                let tool_width = if narrow {
+                    (w - 255).clamp(84, 174)
+                } else {
+                    (w - 651).clamp(84, 174)
+                };
                 kind.resize(x + 10, y + 7, tool_width, 29);
                 indent.resize(x + tool_width + 18, y + 7, 103, 29);
                 close.resize(x + w - 39, y + 7, 28, 29);
+                if short {
+                    export.hide();
+                } else {
+                    export.show();
+                    if narrow {
+                        export.resize(x + w - 79, y + 7, 32, 29);
+                    } else {
+                        let width = if w >= 901 { 90 } else { 32 };
+                        export.resize(x + w - 181 - width, y + 7, width, 29);
+                    }
+                }
                 if short {
                     // Keep Format labeled. The remaining 30 pt buttons draw
                     // just the icon, retaining their names and tooltips.

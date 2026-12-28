@@ -60,7 +60,15 @@ pub(super) fn draw(
     let line = data.patch.lines.get(row);
     // Keep both line numbers and the action at the edges of the viewport
     // when a long line is scrolled.
-    draw_diff_line(line, (table.x(), y, width, h), p, Some(72), offset, 13);
+    draw_diff_line(
+        line,
+        (table.x(), y, width, h),
+        p,
+        Some(72),
+        None,
+        offset,
+        13,
+    );
     if history || table.w() < 220 {
         return;
     }

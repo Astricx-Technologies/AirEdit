@@ -90,20 +90,21 @@ impl Rows {
 }
 
 impl View {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn focused_field(&self) -> Option<(&Input, String)> {
         [
             (&self.query, "Find in Files"),
             (&self.replacement, "Replace in Files"),
             (&self.folder_path, "Search folder"),
             (&self.include, "Files to include"),
+            (&self.exclude, "Files to exclude"),
         ]
         .into_iter()
         .find(|(input, _)| input.visible_r() && input.has_focus())
         .map(|(input, label)| (input, label.to_owned()))
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn focused_result(&self) -> Option<(usize, String)> {
         if !self.group.visible_r() {
             return None;
@@ -177,7 +178,7 @@ impl View {
             } else {
                 "expanded"
             };
-            format!("{} matches, {state}", file.count)
+            format!("{}, {state}", super::match_count(file.count))
         };
         let section = if undo {
             "Review Undo"
@@ -222,12 +223,20 @@ impl View {
         if data.replace || file >= data.paths.len() {
             return;
         }
-        if !data.closed.remove(&file) {
+        if data.closed.remove(&file) {
+            data.revealed_file = Some(file);
+            data.reveal
+                .play(&self.detail_scroll, |viewport| viewport.redraw());
+        } else {
             data.closed.insert(file);
         }
         data.group_matches();
         self.detail_height.set(6 + data.find_rows.len() as i32 * 24);
-        data.cursor = data.cursor.min(data.find_rows.len().saturating_sub(1));
+        data.cursor = data
+            .find_rows
+            .iter()
+            .position(|&row| row == (file, None))
+            .unwrap_or(0);
         drop(data);
         self.layout();
         self.detail_scroll.redraw();

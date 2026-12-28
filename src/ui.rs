@@ -4,6 +4,8 @@ pub(crate) mod composition;
 mod desktop_menu;
 mod editor_widget;
 mod footer;
+mod picker;
+pub(crate) use picker::{MASKED, TOOLBAR};
 mod hints;
 mod inspector;
 
@@ -202,6 +204,8 @@ impl TabSlot {
 }
 
 pub enum Sample {
+    Masked(i32),
+    Tool(bool),
     Match(Range<usize>),
     Font(Font),
     Theme(Box<Palette>),
@@ -213,6 +217,39 @@ pub struct Row {
     pub detail: String,
     pub shortcut: &'static str,
     pub icon: Option<PaletteIcon>,
+}
+
+// Persisted bit positions. Append new actions without reordering existing slots.
+pub(crate) const PINNABLE: &[(&str, Action)] = &[
+    ("Save All", Action::SaveAll),
+    ("Redo", Action::Redo),
+    ("Find in Files", Action::FolderFind),
+    ("Replace", Action::Replace),
+    ("Compare with File", Action::CompareFile),
+    ("JSON Tools", Action::JsonTools),
+    ("Edit as Table", Action::Table),
+    ("Word Wrap", Action::ToggleWrap),
+    ("Inspect Configuration", Action::MaskConfig),
+    ("Print", Action::Print),
+];
+
+fn visible_pins(mask: u16, capacity: i32) -> u16 {
+    let mut visible = 0u16;
+    for i in 0..PINNABLE.len() {
+        if visible.count_ones() as i32 >= capacity {
+            break;
+        }
+        visible |= mask & (1 << i);
+    }
+    visible
+}
+
+#[test]
+fn toolbar_resizes_without_reordering_or_losing_pins() {
+    assert!(PINNABLE.len() <= 16);
+    assert_eq!(visible_pins(0b10101, -1), 0);
+    assert_eq!(visible_pins(0b10101, 2), 0b101);
+    assert_eq!(visible_pins(0b10101, 8), 0b10101);
 }
 
 pub struct Ui {
@@ -261,6 +298,9 @@ pub struct Ui {
     notice: Frame,
     update_notice: Button,
     chrome_buttons: Vec<Button>,
+    pub quick_actions: bool,
+    pub toolbar_pins: u16,
+    pub toolbar_order: Vec<usize>,
     menus: desktop_menu::Menus,
     project: project::Project,
     dock_height: i32,
@@ -312,6 +352,7 @@ pub struct Ui {
     find_close: Button,
     replace_one: Button,
     replace_all: Button,
+    source_cover: Frame,
     palette_group: Group,
     palette_back: Button,
     settings_region: (i32, i32, i32, i32),
@@ -333,6 +374,9 @@ pub struct Ui {
     pub(crate) writing: Rc<Cell<bool>>,
     pub(crate) settings_open: Rc<Cell<bool>>,
     settings_surface: Rc<RefCell<Option<Group>>>,
+    pub(crate) lens_space: bool,
+    pub(crate) lens_bounds: Option<(i32, i32, i32, i32)>,
+    pub(crate) lens_surface: Rc<RefCell<Option<(u64, Group)>>>,
     palette_shown: Rc<Cell<bool>>,
     palette_focus: Option<fltk::widget::Widget>,
     replace_shown: bool,
@@ -361,14 +405,7 @@ impl Ui {
         let mut window = Window::new(100, 95, 1180, 740, "AirEdit");
         window.set_xclass("AirEdit");
         #[cfg(all(windows, indexed_binding))]
-        let native_icons = {
-            unsafe extern "C" {
-                fn airedit_window_icons(window: *mut std::ffi::c_void) -> bool;
-            }
-            // SAFETY: the window is alive on the FLTK thread and the binding
-            // copies both icon sizes synchronously before the window is shown.
-            unsafe { airedit_window_icons(window.as_widget_ptr().cast()) }
-        };
+        let native_icons = crate::icons::window_icons(&window, 0) != 0;
         #[cfg(all(not(target_os = "macos"), not(all(windows, indexed_binding))))]
         let native_icons = false;
         #[cfg(not(target_os = "macos"))]
@@ -420,10 +457,48 @@ impl Ui {
             (Control::Split, Action::ToggleProject),
             (Control::Commands, Action::Commands),
             (Control::Gear, Action::Settings),
+            (Control::OpenFolder, Action::Open),
+            (Control::Save, Action::Save),
+            (Control::Undo, Action::Undo),
         ]
         .into_iter()
-        .map(|(icon, action)| {
-            action_button("", Some(icon), ButtonLook::Quiet, action, sender, &colors)
+        .chain(PINNABLE.iter().map(|&(_, a)| (action_icon(a), a)))
+        .enumerate()
+        .map(|(index, (icon, action))| {
+            let mut button = action_button(
+                if action == Action::Commands {
+                    "Commands"
+                } else {
+                    ""
+                },
+                Some(icon),
+                ButtonLook::Quiet,
+                action,
+                sender,
+                &colors,
+            );
+            let mut origin = None;
+            button.handle(move |b, e| {
+                match e {
+                    Event::Enter | Event::Leave | Event::Focus | Event::Unfocus => {
+                        appearance::redraw_region(b, 0)
+                    }
+                    Event::Push if app::event_mouse_button() == app::MouseButton::Left => {
+                        origin = Some(app::event_x())
+                    }
+                    Event::Released
+                        if origin
+                            .take()
+                            .is_some_and(|x| (app::event_x() - x).abs() > 6)
+                            && !app::event_inside_widget(b) =>
+                    {
+                        sender.send(Message::DragTool(index, app::event_x(), app::event_y()));
+                    }
+                    _ => {}
+                }
+                false
+            });
+            button
         })
         .collect();
         tab_view.begin();
@@ -1078,6 +1153,22 @@ impl Ui {
         );
         branch.hide();
         let settings_open = Rc::new(Cell::new(false));
+        // Hide raw source behind the masked inspector even during partial editor redraws.
+        let mut source_cover = Frame::default();
+        let shield_colors = colors.clone();
+        source_cover.draw(move |w| {
+            d::set_draw_color(shield_colors.get().chrome);
+            d::draw_rectf(w.x(), w.y(), w.w(), w.h());
+        });
+        source_cover.handle(move |_, event| {
+            if event == Event::Push {
+                sender.send(Message::PaletteClose);
+                true
+            } else {
+                matches!(event, Event::MouseWheel | Event::Drag | Event::Released)
+            }
+        });
+        source_cover.hide();
         let mut palette_group = Group::new(0, 0, 0, 0, None);
         let mut palette_background = Frame::new(0, 0, 0, 0, None);
         let drawn_colors = colors.clone();
@@ -1108,6 +1199,25 @@ impl Ui {
         palette_back.hide();
         let mut palette_title = label("");
         palette_title.set_label_font(Font::HelveticaBold);
+        let colors_title = colors.clone();
+        palette_title.set_label_type(fltk::enums::LabelType::None);
+        palette_title.draw(move |frame| {
+            let p = colors_title.get();
+            if let Some(style) = picker::Panel::from_title(&frame.label()) {
+                style.caption(frame, p);
+            } else {
+                d::set_font(Font::HelveticaBold, 13);
+                d::set_draw_color(p.ink);
+                d::draw_text2(
+                    &frame.label(),
+                    frame.x(),
+                    frame.y(),
+                    frame.w(),
+                    frame.h(),
+                    frame.align(),
+                );
+            }
+        });
         let mut palette_input_border = Frame::new(0, 0, 0, 0, None);
         let mut palette_input = input();
         input_border(&mut palette_input_border, &palette_input, &colors);
@@ -1208,6 +1318,9 @@ impl Ui {
                 } else {
                     12
                 };
+                if picker::inspector_row(data, (x, y, w, h), p, selected) {
+                    return;
+                }
                 let shortcut = draw_shortcut(data.shortcut, x + w - 14, y + h / 2, p);
                 // Reserve independent columns even when a row has both a source
                 // label and a key equivalent (e.g. Search Everywhere commands).
@@ -1337,18 +1450,18 @@ impl Ui {
         let footer_colors = colors.clone();
         let footer_title = palette_title.clone();
         palette_footer.draw(move |frame| {
-            draw_palette_footer(
-                frame,
-                footer_title.label() == "Command Palette",
-                footer_colors.get(),
-            );
+            draw_palette_footer(frame, &footer_title.label(), footer_colors.get());
         });
         palette_group.end();
         palette_group.hide();
         window.end();
         let settings_surface = Rc::new(RefCell::new(None::<Group>));
         let floating_settings = settings_surface.clone();
+        let lens_surface = Rc::new(RefCell::new(None::<(u64, Group)>));
+        let painted_lens = lens_surface.clone();
+        let escape_lens = lens_surface.clone();
         let mut floating_find = find_group.clone();
+        let mut floating_cover = source_cover.clone();
         let mut floating_palette = palette_group.clone();
         fltk::misc::Tooltip::disable();
         let hints = Rc::new(hints::Hints::default());
@@ -1363,10 +1476,16 @@ impl Ui {
             // update can put editor text over an undamaged overlay. Restore
             // the visible overlays in their stacking order in that case.
             if window.damage_type() == fltk::enums::Damage::Child {
+                if let Some((_, lens)) = painted_lens.borrow_mut().as_mut() {
+                    window.draw_child(lens);
+                }
                 if let Some(settings) = floating_settings.borrow_mut().as_mut() {
                     window.draw_child(settings);
                 } else if floating_find.visible() {
                     window.draw_child(&mut floating_find);
+                }
+                if floating_cover.visible() {
+                    window.draw_child(&mut floating_cover);
                 }
                 if floating_palette.visible() {
                     window.draw_child(&mut floating_palette);
@@ -1402,6 +1521,13 @@ impl Ui {
         let mut tab_hit: Option<(usize, bool)> = None;
         window.handle(move |window, event| {
             event_hints.handle(window, event);
+            // Release ends one Ctrl+Tab gesture even if no commands arrive
+            // between the key-up and the next shortcut.
+            if (event == Event::KeyUp && matches!(app::event_key().bits(), 0xffe3 | 0xffe4))
+                || matches!(event, Event::Hide | Event::Unfocus)
+            {
+                sender.send(Message::EndTabCycle);
+            }
             // FLTK clears focus after delivering Hide. Preserve the exact
             // field or pane unless the user has since focused another widget.
             if event == Event::Hide {
@@ -1619,6 +1745,16 @@ impl Ui {
                 // panel, writing mode or quick capture handles Escape.
                 return false;
             }
+            if event == Event::KeyDown
+                && app::event_key() == Key::Escape
+                && let Some((token, _)) = escape_lens.borrow().as_ref()
+            {
+                sender.send(Message::Lens(
+                    *token,
+                    crate::workbench::lens::Event::Dismiss,
+                ));
+                return true;
+            }
             if escape_capture.get()
                 && !shortcut_find.get()
                 && event == Event::KeyDown
@@ -1691,6 +1827,9 @@ impl Ui {
             notice,
             update_notice,
             chrome_buttons,
+            quick_actions: false,
+            toolbar_pins: 0,
+            toolbar_order: default_order(),
             menus,
             project,
             dock_height: 0,
@@ -1742,6 +1881,7 @@ impl Ui {
             find_close,
             replace_one,
             replace_all,
+            source_cover,
             palette_group,
             palette_back,
             settings_region: (0, 0, 0, 0),
@@ -1763,6 +1903,9 @@ impl Ui {
             writing,
             settings_open,
             settings_surface,
+            lens_space: false,
+            lens_bounds: None,
+            lens_surface,
             palette_shown,
             palette_focus: None,
             replace_shown: false,
@@ -1989,12 +2132,19 @@ impl Ui {
                 slot.refresh_close_hint(profile);
             }
         }
-        for (button, (label, action)) in self.chrome_buttons.iter_mut().zip([
-            ("Find", Action::Find),
-            ("Project sidebar", Action::ToggleProject),
-            ("Command palette", Action::Commands),
-            ("Settings", Action::Settings),
-        ]) {
+        for (button, (label, action)) in self.chrome_buttons.iter_mut().zip(
+            [
+                ("Find", Action::Find),
+                ("Project sidebar", Action::ToggleProject),
+                ("Commands", Action::Commands),
+                ("Settings", Action::Settings),
+                ("Open file", Action::Open),
+                ("Save", Action::Save),
+                ("Undo", Action::Undo),
+            ]
+            .into_iter()
+            .chain(PINNABLE.iter().copied()),
+        ) {
             name_icon_button(button, label, &action.tooltip(label, profile));
         }
         for (button, label, action) in [
@@ -2113,8 +2263,21 @@ impl Ui {
             .menus
             .place(inset + 4, width - 6, size, y, show, narrow);
         set_visible(&mut self.new_tab, show && !narrow);
+        let extra = self.quick_actions && width - inset >= 846;
+        let caption = !cfg!(target_os = "macos") && !self.compact && width - inset >= 1070;
+        let step = size + 2;
+        let caption_width = if caption { 86 } else { 0 };
+        let pins = visible_pins(
+            self.toolbar_pins,
+            (width - inset - 846 - caption_width) / step,
+        );
         for (index, button) in self.chrome_buttons.iter_mut().enumerate() {
-            set_visible(button, show && (!narrow || index == 0));
+            let pinned = index >= 7 && pins & (1 << (index - 7)) != 0;
+            set_visible(
+                button,
+                show && (index == 0
+                    || (!narrow && (index < 4 || (extra && (index < 7 || pinned))))),
+            );
         }
         if !show {
             self.tab_height = 0;
@@ -2129,8 +2292,18 @@ impl Ui {
             return;
         }
         self.tab_height = if self.compact { COMPACT_TABS } else { TABS };
-        let step = size + 2;
-        let tools = width - 6 - step * if narrow { 2 } else { 5 };
+
+        let tools = width
+            - 6
+            - step
+                * if narrow {
+                    2
+                } else if extra {
+                    8 + pins.count_ones() as i32
+                } else {
+                    5
+                }
+            - caption_width;
         let available = (tools - left - 12).max(1);
         let view = self.tab_scroll.layout(available, self.active_tab);
         self.tab_offset = view.first;
@@ -2188,13 +2361,15 @@ impl Ui {
         }
         self.position_tabs(goal);
         self.new_tab.resize(tools, y, size, size);
-        for (index, button) in self.chrome_buttons.iter_mut().enumerate() {
-            button.resize(
-                tools + step * (index as i32 + i32::from(!narrow)),
-                y,
-                size,
-                size,
-            );
+        let mut button_x = tools + if narrow { 0 } else { step };
+        for &index in &self.toolbar_order {
+            let button = &mut self.chrome_buttons[index];
+            if !button.visible() {
+                continue;
+            }
+            let width = size + if index == 2 { caption_width } else { 0 };
+            button.resize(button_x, y, width, size);
+            button_x += width + 2;
         }
     }
 
@@ -2464,7 +2639,7 @@ impl Ui {
             .is_some_and(|row| row.icon == Some(PaletteIcon::File(expected)))
     }
 
-    #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+    #[cfg(feature = "desktop-qa")]
     pub(crate) fn qa_picker_icons(&self, expected: &[Control]) -> Result<(), String> {
         let rows = self.row_data.borrow();
         for (i, &icon) in expected.iter().enumerate() {
@@ -2558,7 +2733,7 @@ impl Ui {
     // and Find in Files share the minimum window.
     fn editor_minimum(&self) -> i32 {
         if !self.find_docked {
-            return 190;
+            return if self.window.w() < 800 { 164 } else { 190 };
         }
         let header = if self.split {
             split_header::HEIGHT
@@ -2722,7 +2897,16 @@ impl Ui {
         } else {
             base
         };
-        self.place_panes(inset, width, tabs_end, top, bottom - top);
+        let pane_width =
+            if self.lens_space && show_editor && !show_split && !show_large && width - inset >= 640
+            {
+                ((width - inset) * 43 / 100).clamp(344, 620)
+            } else {
+                0
+            };
+        self.lens_bounds =
+            (pane_width > 0).then_some((width - pane_width, top, pane_width, bottom - top));
+        self.place_panes(inset, width - pane_width, tabs_end, top, bottom - top);
         if page_find || document_find {
             self.reveal_find_selection();
         }
@@ -2935,7 +3119,12 @@ impl Ui {
         let position_width = if paged {
             226
         } else {
-            self.tool_status_width.unwrap_or(146)
+            self.tool_status_width
+                .unwrap_or(if self.status.label().starts_with("Sel ") {
+                    if width >= 830 { 270 } else { 171 }
+                } else {
+                    146
+                })
         };
         let reserved = metadata_width + wrap_width + 6 + position_width;
         let compact = width - reserved < 419;
@@ -3184,6 +3373,8 @@ impl Ui {
             self.pane_headers[self.right_pane as usize].set_position(position);
         }
         let previous_width = self.tool_status_width;
+        let selection_transition =
+            position.starts_with("Sel ") != self.status.label().starts_with("Sel ");
         let changed = self.status.label() != position;
         if changed {
             self.status.set_label(position);
@@ -3208,7 +3399,11 @@ impl Ui {
         if language_changed {
             self.language.set_label(language);
         }
-        if encoding_changed || language_changed || self.tool_status_width != previous_width {
+        if selection_transition
+            || encoding_changed
+            || language_changed
+            || self.tool_status_width != previous_width
+        {
             self.layout_footer(self.window.w(), self.footer.y());
             appearance::redraw_region(&self.footer, 0);
         }
@@ -3783,7 +3978,15 @@ impl Ui {
             .set_tooltip(&format!("Search files in {label} and its subfolders"));
     }
 
+    pub fn palette_visible(&self) -> bool {
+        self.palette_shown.get()
+    }
+    pub fn cover_source(&mut self) {
+        self.source_cover.show();
+        self.window.redraw();
+    }
     pub fn show_palette(&mut self, title: &str) {
+        self.source_cover.hide();
         self.palette_entering = !self.palette_shown.replace(true);
         if self.palette_entering {
             self.palette_focus = app::focus().map(|widget| widget.as_base_widget());
@@ -3794,6 +3997,8 @@ impl Ui {
         self.row_data.borrow_mut().clear();
         self.layout_palette();
         self.palette_input.set_tooltip(match title {
+            MASKED => "Search configuration keys",
+            TOOLBAR => "Filter toolbar actions",
             title if title.starts_with("Paste Special") => "Filter paste actions",
             title if title.starts_with("JSON changes") => {
                 "Search all changes in this branch by path, key or value"
@@ -3873,6 +4078,7 @@ impl Ui {
         self.palette_hover.set(None);
         self.palette_shown.set(false);
         appearance::redraw_region(&self.palette_group, 2);
+        self.source_cover.hide();
         self.palette_group.hide();
         // Hidden rows can hold clipboard values or private search terms.
         self.row_data.borrow_mut().clear();
@@ -4070,10 +4276,22 @@ impl Ui {
         if self.settings_open.get() {
             return ((self.settings_region.3 - 119) / 32).max(1) as usize;
         }
-        ((self.window.h() - FOOTER - 135) / 32).clamp(1, PALETTE_ROWS as i32) as usize
+        let extra = if self.inspector_picker() { 58 } else { 0 };
+        ((self.window.h() - FOOTER - 135 - extra) / 32).clamp(1, PALETTE_ROWS as i32) as usize
+    }
+
+    fn inspector_picker(&self) -> bool {
+        !self.settings_open.get()
+            && picker::Panel::from_title(&self.palette_title.label()).is_some()
     }
 
     fn layout_palette(&mut self) {
+        self.source_cover.resize(
+            0,
+            self.tab_height,
+            self.window.w(),
+            self.window.h() - self.tab_height,
+        );
         let w = if self.palette_title.label() == "Command Palette" {
             (self.window.w() * 44 / 100).clamp(470, 610)
         } else {
@@ -4090,8 +4308,16 @@ impl Ui {
             };
         let count = self.row_data.borrow().len();
         let visible = count.clamp(1, self.palette_visible_rows());
-        let h = 79 + visible as i32 * 32 + 40;
-        let y = preferred_y.min(self.window.h() - h - FOOTER - 8).max(8);
+        let panel = self.inspector_picker();
+        let bar = if panel { 137 } else { 79 };
+        let h = bar + visible as i32 * 32 + 40;
+        let y = if panel {
+            self.tab_height + 32
+        } else {
+            preferred_y
+        }
+        .min(self.window.h() - h - FOOTER - 8)
+        .max(8);
         let nested = self.settings_open.get() && self.palette_shown.get();
         let (x, y, w, h) = if nested {
             self.settings_region
@@ -4106,13 +4332,18 @@ impl Ui {
         }
         self.palette_group.resize(x, y, w, h);
         self.palette_background.resize(x, y, w, h);
+        let top = y + if panel { 52 } else { 0 };
         self.palette_input_border
-            .resize(x + back + 13, y + 13, w - back - 26, 34);
+            .resize(x + back + 13, top + 13, w - back - 26, 34);
         self.palette_input
-            .resize(x + back + 43, y + 17, w - back - 64, 26);
-        self.palette_search.resize(x + back + 23, y + 22, 16, 16);
-        self.palette_title.resize(x + 17, y + 50, w - 34, 24);
-        self.palette_status.resize(x + 17, y + 79, w - 34, 32);
+            .resize(x + back + 43, top + 17, w - back - 64, 26);
+        self.palette_search.resize(x + back + 23, top + 22, 16, 16);
+        if panel {
+            self.palette_title.resize(x + 17, y + 12, w - 34, 119);
+        } else {
+            self.palette_title.resize(x + 17, y + 50, w - 34, 24);
+        }
+        self.palette_status.resize(x + 17, y + bar, w - 34, 32);
         self.palette_progress.resize(x + w - 138, y + 50, 120, 24);
         if count == 0 {
             self.palette_status.show();
@@ -4130,7 +4361,7 @@ impl Ui {
             p,
         );
         self.palette_rows
-            .resize(x + 9, y + 79, w - 18, visible as i32 * 32);
+            .resize(x + 9, y + bar, w - 18, visible as i32 * 32);
         self.palette_rows.set_rows(count as i32);
         self.palette_rows.set_row_height_all(32);
         self.palette_rows
@@ -4239,7 +4470,7 @@ pub(crate) fn action_icon(action: Action) -> Control {
     // Search Everywhere, shortcut settings and the remapping picker.
     match action {
         New | NewProjectFile => Control::NewFile,
-        NewWindow => Control::Window,
+        NewWindow | RecoverWindow => Control::Window,
         Private | ToggleReadOnly => Control::Lock,
         Writing => Control::Focus,
         Layout | Density(_) => Control::Density,
@@ -4258,11 +4489,12 @@ pub(crate) fn action_icon(action: Action) -> Control {
                 CopyLeft => Control::Back,
                 CopyRight => Control::Forward,
                 Swap => Control::Compare,
+                Rescan => Control::Reload,
                 IgnoreWhitespace => Control::Checkbox,
             }
         }
         Back | PreviousPane | PreviousTab | LargePrevious => Control::Back,
-        Forward | NextTab | NextPane | LargeNext => Control::Forward,
+        Forward | StepTab(_) | RecentTabs | NextTab | NextPane | LargeNext => Control::Forward,
         SaveSnippet | Snippets | Templates | Definition | CompleteSymbol => Control::Code,
         Hex => Control::Binary,
         Clip | Clips | ToggleClipboardHistory | PasteSpecial => Control::Clipboard,
@@ -4275,7 +4507,11 @@ pub(crate) fn action_icon(action: Action) -> Control {
         Print => Control::Print,
         ExportPdf => Control::Export,
         Table => Control::Table,
-        JsonTree => Control::Tree,
+        SqlDialect | SetSqlDialect(..) => Control::Database,
+        ValidateConfig => Control::Checkbox,
+        PreviewSvg => Control::Document,
+        JsonTree | XmlOutline | MaskConfig => Control::Tree,
+        PreviewFormat => Control::Compare,
         Spelling => Control::Spelling,
         Counts | LogCounts => Control::Count,
         ListDiff | WordDiff | JsonChanges | ReviewDisk | NewComparison | SuggestKeys
@@ -4301,10 +4537,15 @@ pub(crate) fn action_icon(action: Action) -> Control {
         FormatDocument => Control::Text,
         FormatSelection => Control::Edit,
         TogglePin => Control::Pin,
-        ToggleWrap => Control::Wrap,
+        ProjectLanguage => Control::Languages,
+        QuickActions | CustomizeToolbar | ToggleToolbarPin(_) => Control::Sliders,
+        LocateIssue(..) => Control::Warning,
+        ToggleWrap | FileWrap => Control::Wrap,
         ToggleIndent | SelectIndentation => Control::Indent,
         TogglePairing => Control::Pairing,
         ToggleWhitespace => Control::Whitespace,
+        DataLens | ToggleMatches => Control::Search,
+        TogglePasteHints => Control::Clipboard,
         ToggleGuides => Control::Guides,
         CodeFolds | FoldAll => Control::CollapseAll,
         UnfoldAll => Control::ExpandAll,
@@ -4323,7 +4564,9 @@ pub(crate) fn action_icon(action: Action) -> Control {
         SelectLanguage => Control::Languages,
         SelectEncoding | Encoding(_) | OpenEncoded => Control::Binary,
         SelectLineEnding | LineEnding(_) => Control::Wrap,
-        Save | SaveAs | SaveWorkspace | SaveMacro | SaveRule | ApplyLargePage => Control::Save,
+        Save | SaveAll | SaveAs | SaveWorkspace | SaveMacro | SaveRule | ApplyLargePage => {
+            Control::Save
+        }
         GitHistory | GitChanges => Control::Branch,
         PreviewMarkdown | ToggleSplit | WidenPane | NarrowPane | BalancePanes => Control::Split,
         Settings => Control::Gear,
@@ -4350,7 +4593,7 @@ pub(crate) fn action_icon(action: Action) -> Control {
             Transform::JsonFormat => Control::Pairing,
             Transform::JsonValidate => Control::Check,
             Transform::XmlFormat => Control::Code,
-            Transform::SqlFormat => Control::Database,
+            Transform::SqlFormat | Transform::SqlWith(_) => Control::Database,
             Transform::Base64Encode | Transform::Base64Decode | Transform::Sha256 => {
                 Control::Binary
             }
@@ -4373,7 +4616,7 @@ pub(crate) fn name_icon_button(button: &mut Button, name: &str, tooltip: &str) {
     button.set_tooltip(tooltip);
 }
 
-fn draw_palette_footer(frame: &Frame, commands: bool, p: Palette) {
+fn draw_palette_footer(frame: &Frame, title: &str, p: Palette) {
     let (x, y, w, h) = (frame.x(), frame.y(), frame.w(), frame.h());
     d::set_draw_color(p.paper);
     d::draw_rectf(x, y, w, h);
@@ -4394,7 +4637,15 @@ fn draw_palette_footer(frame: &Frame, commands: bool, p: Palette) {
     let enter = actions::shortcuts::ENTER;
     let hints = [
         ("↑↓", "Navigate"),
-        (enter, if commands { "Run" } else { "Select" }),
+        (
+            enter,
+            match title {
+                "Command Palette" => "Run",
+                MASKED => "Review line",
+                TOOLBAR => "Toggle pin",
+                _ => "Select",
+            },
+        ),
         (actions::shortcuts::ESC, "Close"),
     ];
     let columns = hints.map(|(key, action)| {
@@ -4689,7 +4940,7 @@ pub(crate) fn compact_name(label: &str, width: f64, measure: impl Fn(&str) -> f6
             // Two files with the same stem must not silently lose their
             // distinguishing extensions in a crowded strip.
             let spare = width - measure(ext);
-            let keep = spare >= 64. || (measure(name) <= width && spare >= measure("A…"));
+            let keep = spare >= measure("Ab…xyz");
             (name, if keep { ext } else { "" })
         }
         _ => (label, ""),
@@ -4730,6 +4981,51 @@ pub(crate) fn label(text: &str) -> Frame {
     frame.set_label_color(Color::Foreground);
     frame.set_align(Align::Inside | Align::Left | Align::Clip);
     frame
+}
+
+fn default_order() -> Vec<usize> {
+    [4, 5, 6]
+        .into_iter()
+        .chain(7..7 + PINNABLE.len())
+        .chain([0, 1, 2, 3])
+        .collect()
+}
+impl Ui {
+    pub fn restore_tools(&mut self, saved: &[usize]) {
+        let mut order = Vec::new();
+        for i in saved
+            .iter()
+            .copied()
+            .take(self.chrome_buttons.len())
+            .chain(default_order())
+        {
+            if i < self.chrome_buttons.len() && !order.contains(&i) {
+                order.push(i);
+            }
+        }
+        self.toolbar_order = order;
+    }
+    pub fn reorder_tool(&mut self, index: usize, x: i32, y: i32) -> bool {
+        let Some(from) = self.toolbar_order.iter().position(|&i| i == index) else {
+            return false;
+        };
+        let Some(to) = self.toolbar_order.iter().position(|&i| {
+            let b = &self.chrome_buttons[i];
+            b.visible()
+                && (b.x() - 1..b.x() + b.w() + 1).contains(&x)
+                && (b.y()..b.y() + b.h()).contains(&y)
+        }) else {
+            return false;
+        };
+        if from == to {
+            return false;
+        }
+        self.toolbar_order.remove(from);
+        self.toolbar_order.insert(to, index);
+        self.layout();
+        self.window.redraw();
+        true
+    }
 }
 
 #[cfg(test)]

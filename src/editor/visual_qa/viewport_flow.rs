@@ -27,6 +27,64 @@ fn source() -> String {
 }
 
 impl Run {
+    #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+    pub(super) fn word_pick(&mut self, editor: &mut Editor) -> Result<bool, String> {
+        if self.started.elapsed() < Duration::from_millis(300) {
+            return Ok(false);
+        }
+        let buffer = &editor.document().buffer;
+        let text = buffer.range(0..buffer.len().min(342));
+        let at = text.find("shipmentId").unwrap() as i32;
+        let (x, y) = editor.ui.editor.position_to_xy(at + 3);
+        let point = (x + 1, y + 7);
+        let large = self.state == "word-pick-large";
+        match self.review_step {
+            0 => {
+                native::click(&editor.ui.window, point)?;
+                native::click_count(&editor.ui.window, point, 2)?;
+            }
+            1 => {
+                if editor.selection() != Some(at..at + 10) {
+                    return Err(format!("Double click produced {:?}", editor.selection()));
+                }
+                let mut styles = vec![crate::syntax::NORMAL; text.len()];
+                buffer.mark_word(&mut styles);
+                if styles
+                    .iter()
+                    .filter(|&&s| s == crate::syntax::MATCH)
+                    .count()
+                    != 20
+                    || (large && !editor.rendered_styles.is_empty())
+                    || (!large
+                        && editor
+                            .rendered_styles
+                            .iter()
+                            .filter(|&&s| s == crate::syntax::MATCH)
+                            .count()
+                            != 20)
+                {
+                    return Err("Expected two other whole-word matches".into());
+                }
+                app::flush();
+                capture_client(&mut editor.ui.window, &self.capture)?;
+                native::click(&editor.ui.window, (x + 130, y + 7))?;
+            }
+            _ => {
+                let mut styles = vec![crate::syntax::NORMAL; text.len()];
+                buffer.mark_word(&mut styles);
+                if styles.contains(&crate::syntax::MATCH)
+                    || editor.rendered_styles.contains(&crate::syntax::MATCH)
+                {
+                    return Err("Word highlights survived a new click".into());
+                }
+                eprintln!("PASS native double click, two matches and dismissal");
+                return Ok(true);
+            }
+        }
+        self.review_step += 1;
+        Ok(false)
+    }
+
     // Check rendered advances. The toolkit also returns the requested name
     // when the desktop substitutes an unrelated proportional fallback.
     pub(super) fn check_code_font(&self, editor: &mut Editor) -> Result<(), String> {

@@ -9,7 +9,6 @@ use accesskit::{
 use accesskit_windows::{Adapter, HWND, LPARAM, LRESULT, WPARAM};
 use fltk::{app, button::Button, input::Input, prelude::*, window::Window};
 use std::{cell::RefCell, collections::HashMap, ffi::c_void, rc::Rc, sync::mpsc};
-use unicode_segmentation::UnicodeSegmentation;
 
 const ROOT: NodeId = NodeId(0);
 const BUTTON: u64 = 10;
@@ -202,12 +201,34 @@ impl Content {
         if doc.private {
             return Self::control(Role::Label, "Private tab".into());
         }
+        let folder = editor.folder_state.view.as_ref();
+        if let Some((_, name)) = folder.and_then(|v| v.focused_result()) {
+            return Self::control(Role::ListItem, name);
+        }
+        if let Some(grid) = editor.grids.get(&doc.id)
+            && let Some(source) = editor
+                .documents
+                .iter()
+                .find(|d| d.id == grid.source && !d.private)
+            && let Some((_, name)) = grid.focused_cell(source.buffer.revision())
+        {
+            return Self::control(Role::Cell, name);
+        }
         let page = editor.pages.get(&doc.id);
         let comparison = page.and_then(|p| p.comparison.as_ref());
         let git = page.and_then(|p| p.git.as_ref());
+        let hex = page.and_then(|p| p.hex.as_ref());
+        if let Some((_, name)) = editor.ui.focused_inspector() {
+            return Self::control(Role::Button, name);
+        }
+        if let Some((_, name)) = hex.and_then(|v| v.focused_cell()) {
+            return Self::control(Role::Cell, name);
+        }
         if let Some((field, label)) = editor
             .ui
             .focused_field()
+            .or_else(|| hex?.focused_field())
+            .or_else(|| folder?.focused_field())
             .or_else(|| comparison?.focused_field())
         {
             return Self::input(field, label);
@@ -233,7 +254,31 @@ impl Content {
                 editor.ui.editor.insert_position(),
                 doc.name.clone(),
             )
+        } else if let Some(json) = page.and_then(|p| p.json_pad.as_ref()) {
+            let side = json.selected();
+            if !json.pane(side).has_focus() {
+                return control();
+            }
+            let (buffer, cursor) = json.active();
+            let name = if side == 0 {
+                "JSON input"
+            } else {
+                "JSON output, read only"
+            };
+            return Self::text(buffer, cursor, name.to_owned(), side != 0, doc.id);
         } else if let Some(view) = comparison {
+            if view.unified() {
+                let valid = view.source().ids.into_iter().enumerate().all(|(side, id)| {
+                    editor
+                        .documents
+                        .iter()
+                        .any(|d| d.id == id && !d.private && view.matches(side, &d.buffer))
+                });
+                if valid && let Some((_, name)) = view.focused_unified() {
+                    return Self::control(Role::ListItem, name);
+                }
+                return control();
+            }
             let Some(side) = (0..2).find(|&i| view.editor(i).has_focus()) else {
                 return control();
             };
@@ -260,6 +305,21 @@ impl Content {
         } else {
             return control();
         };
+        Self::text(
+            buffer,
+            cursor,
+            label,
+            doc.read_only || doc.large.is_some(),
+            doc.id,
+        )
+    }
+    fn text(
+        buffer: &crate::buffer::Buffer,
+        cursor: i32,
+        label: String,
+        read_only: bool,
+        document: u64,
+    ) -> Self {
         let selected = buffer.selection().unwrap_or(cursor..cursor);
         let start = buffer.align(
             (cursor - LIMIT / 2)
@@ -279,10 +339,10 @@ impl Content {
             text: buffer.range(start..end),
             anchor: relative(anchor),
             caret: relative(focus),
-            read_only: doc.read_only || doc.large.is_some(),
+            read_only,
             base: start,
             revision: buffer.revision(),
-            document: doc.id,
+            document,
         }
     }
 }
@@ -301,6 +361,36 @@ impl SelectionMap {
         let line = pos.node.0.checked_sub(RUN)? as usize;
         self.lines.get(line)?.get(pos.character_index).copied()
     }
+    // Resolve the target again on the UI thread. Never apply an old range
+    // to another pane, a reloaded buffer, or an editor behind a modal.
+    fn target<'a>(
+        &self,
+        editor: &'a Editor,
+    ) -> Option<(&'a crate::buffer::Buffer, fltk::text::TextEditor)> {
+        let doc = editor.document();
+        if doc.private || self.document == 0 {
+            return None;
+        }
+        if let Some(page) = editor.pages.get(&doc.id) {
+            if let Some(json) = &page.json_pad {
+                let view = json.pane(json.selected());
+                return (doc.id == self.document && view.has_focus())
+                    .then(|| (json.active().0, view));
+            }
+            let compare = page.comparison.as_ref()?;
+            if compare.unified() {
+                return None;
+            }
+            let side = (0..2).find(|&i| compare.editor(i).has_focus())?;
+            let id = compare.source().ids[side];
+            let source = editor.documents.iter().find(|d| d.id == id && !d.private)?;
+            return (id == self.document && compare.matches(side, &source.buffer))
+                .then(|| (source.buffer.as_ref(), compare.editor(side)));
+        }
+        (editor.ui.editor.has_focus() && doc.id == self.document)
+            .then(|| (editor.editor_buffer(), editor.ui.editor.clone()))
+    }
+
     fn append(&mut self, update: &mut TreeUpdate, field: NodeId, value: &Content, bounds: Rect) {
         let mut node = Node::new(value.role);
         node.set_label(value.label.as_str());
@@ -328,21 +418,11 @@ impl SelectionMap {
                 let mut run = Node::new(Role::TextRun);
                 run.set_value(line);
                 run.set_bounds(bounds);
-                let mut offsets: Vec<_> = line.char_indices().map(|(j, _)| j).collect();
-                offsets.push(line.len());
-                let lengths: Vec<_> = offsets.windows(2).map(|p| (p[1] - p[0]) as u8).collect();
-                let mut words = Vec::new();
-                for part in line.split_word_bounds() {
-                    let mut count = part.chars().count();
-                    while count > 255 {
-                        words.push(255u8);
-                        count -= 255;
-                    }
-                    words.push(count as u8);
-                }
-                if words.is_empty() {
-                    words.push(0u8);
-                }
+                let super::accessible_text::Run {
+                    offsets,
+                    lengths,
+                    words,
+                } = super::accessible_text::run(line);
                 run.set_character_lengths(lengths);
                 run.set_word_lengths(words);
                 for (pos, byte) in selection.iter_mut().zip([value.anchor, value.caret]) {
@@ -418,19 +498,21 @@ impl Bridge {
             }
             if req.target == NodeId(FIELD + self.generation)
                 && req.action == Action::SetTextSelection
-                && editor.ui.editor.has_focus()
-                && !editor.document().private
-                && editor.document().id == self.selection.document
-                && editor.editor_buffer().revision() == self.selection.revision
+                && let Some((buffer, mut view)) = self.selection.target(editor)
+                && self
+                    .last
+                    .as_ref()
+                    .is_some_and(|(key, _, _)| *key == view.as_widget_ptr() as usize)
+                && view.visible_r()
+                && buffer.revision() == self.selection.revision
                 && let Some(ActionData::SetTextSelection(s)) = req.data
                 && let (Some(a), Some(b)) = (
                     self.selection.offset(s.anchor),
                     self.selection.offset(s.focus),
                 )
-                && a.max(b) <= editor.editor_buffer().len()
+                && a.max(b) <= buffer.len()
             {
-                editor.editor_buffer().select(a.min(b)..a.max(b));
-                let mut view = editor.ui.editor.clone();
+                buffer.select(a.min(b)..a.max(b));
                 view.set_insert_position(b);
                 view.show_insert_position();
             }

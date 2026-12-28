@@ -26,6 +26,7 @@ pub enum Kind {
     /// UTF-8 offsets into the exact, normalized clipboard snapshot.
     Value(usize, usize),
     Csv,
+    CsvRecords,
     Json,
     JsonRows,
     Markdown,
@@ -74,6 +75,12 @@ pub fn kinds(text: &str, selection: bool) -> Vec<(&'static str, Kind)> {
                 Builtin(Tool::JsonValidate),
             ),
         ]);
+    }
+    if trimmed.starts_with('<') && trimmed.ends_with('>') {
+        result.push(("Format XML", Builtin(Tool::XmlFormat)));
+    }
+    if !text.contains('\t') && sample.lines().take(2).filter(|l| l.contains(',')).count() == 2 {
+        result.push(("CSV to JSON records", CsvRecords));
     }
     if log && result.is_empty() {
         result.extend([
@@ -128,7 +135,7 @@ pub fn kinds(text: &str, selection: bool) -> Vec<(&'static str, Kind)> {
     result
 }
 
-fn error_start(line: &str) -> Option<usize> {
+pub(crate) fn error_start(line: &str) -> Option<usize> {
     let lower = line.to_ascii_lowercase();
     ["error", "fatal", "exception", "panic", "traceback"]
         .iter()
@@ -149,7 +156,12 @@ fn has_data_row(text: &str) -> bool {
 }
 
 fn spreadsheet(text: &str, kind: Kind) -> Result<String, String> {
-    let mut rows = delimited::matrix(text, b'\t')?.into_iter();
+    let (kind, separator) = if matches!(kind, Kind::CsvRecords) {
+        (Kind::Json, b',')
+    } else {
+        (kind, b'\t')
+    };
+    let mut rows = delimited::matrix(text, separator)?.into_iter();
     let header = rows.next().ok_or("Empty table")?;
     if header.is_empty() || header.len() > 512 {
         return Err("Choose a table with up to 512 columns.".into());
@@ -266,7 +278,7 @@ pub fn transform(kind: Kind, text: &str, selected: &str) -> Result<Output, Strin
             .to_owned(),
         Local | Utc => crate::tools::timestamp_zone(text.trim(), matches!(kind, Local))?,
         Builtin(tool) => return tools::transform(tool, text),
-        Csv | Json | JsonRows | Markdown => spreadsheet(text, kind)?,
+        Csv | CsvRecords | Json | JsonRows | Markdown => spreadsheet(text, kind)?,
         Common | Difference | Duplicates => {
             let mut seen = HashSet::new();
             let mut emitted = HashSet::new();

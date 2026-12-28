@@ -38,6 +38,7 @@ struct Settings {
     read_only: bool,
     wrap: bool,
     wrap_available: bool,
+    styling_limited: bool,
 }
 
 struct Identity {
@@ -225,6 +226,7 @@ impl Panel {
             indent: doc.buffer.indent(),
             read_only: doc.read_only,
             wrap,
+            styling_limited: doc.buffer.len() as usize > crate::syntax::MAX_STYLED_BYTES,
             wrap_available: doc.buffer.len() as u64 <= crate::large::AUTO_PAGE_BYTES,
         };
         let mut summary = self.summary.borrow_mut();
@@ -291,6 +293,11 @@ impl Panel {
             let text = format!("{title} {value}");
             row.set_label(text.trim_end());
             row.set_tooltip(&action.tooltip(&row.label(), self.profile));
+            if action == Action::SelectLanguage && settings.styling_limited {
+                row.set_tooltip(
+                    "Above 256 KiB, syntax colors are limited to the visible area. Language settings still apply.",
+                );
+            }
             if action == Action::ToggleWrap && !settings.wrap_available {
                 row.set_tooltip("Word wrap is available up to 32 MiB");
                 row.deactivate();
@@ -461,7 +468,7 @@ impl Ui {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn focused_inspector(&self) -> Option<(usize, String)> {
         self.inspector
             .buttons()

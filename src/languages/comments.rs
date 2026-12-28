@@ -9,7 +9,7 @@ impl Language {
     pub fn toggle_comment(&self, file: &str, source: &str) -> Result<String, &'static str> {
         let style = match self.name {
             "CSS" => Comment::Block("/*", "*/"),
-            "HTML" | "XML" | "Markdown" => Comment::Block("<!--", "-->"),
+            "Vue" | "Svelte" | "HTML" | "XML" | "Markdown" => Comment::Block("<!--", "-->"),
             "JSP" => Comment::Block("<%--", "--%>"),
             "JSON"
                 if file

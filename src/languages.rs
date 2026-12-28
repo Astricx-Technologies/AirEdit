@@ -104,6 +104,34 @@ pub static ALL: &[Language] = &[
         ["dockerfile"],
         ["dockerfile", "containerfile"]
     ),
+    language!("Dart", "Java", Document, Some("//"), ["dart"], []),
+    language!(
+        "INI",
+        "INI",
+        Settings,
+        Some(";"),
+        ["ini", "cfg"],
+        [".editorconfig"]
+    ),
+    language!(
+        "Environment",
+        "Shell-Unix-Generic",
+        Settings,
+        Some("#"),
+        ["env"],
+        [".env"]
+    ),
+    language!("Properties", "INI", Settings, Some("#"), ["properties"], []),
+    language!(
+        "Configuration",
+        "INI",
+        Settings,
+        Some("#"),
+        ["conf", "config"],
+        []
+    ),
+    language!("Svelte", "HTML", Html, None, ["svelte"], []),
+    language!("Vue", "HTML", Html, None, ["vue"], []),
     language!("Go", "Go", Go, Some("//"), ["go"], []),
     language!(
         "Gradle",
@@ -224,8 +252,33 @@ pub static ALL: &[Language] = &[
     language!("YAML", "YAML", Yaml, Some("#"), ["yml", "yaml"], []),
 ];
 
+pub fn dialect<'a>(mode: &'a str, filename: &str) -> &'a str {
+    let Some((_, ext)) = filename.rsplit_once('.') else {
+        return mode;
+    };
+    match (mode, ext.to_ascii_lowercase().as_str()) {
+        ("JSON", "jsonl") => "JSONL",
+        ("JSON", "ndjson") => "NDJSON",
+        ("JSON", "jsonc") => "JSONC",
+        ("JavaScript", "jsx") => "JSX",
+        ("TypeScript", "tsx") => "TSX",
+        ("CSS", "less") => "Less",
+        ("CSS", "scss") => "SCSS",
+        ("CSS", "sass") => "Sass",
+        ("Markdown", "mdx") => "MDX",
+        ("XML", "svg") => "SVG",
+        ("XML", "xsd") => "XSD",
+        ("XML", "xsl" | "xslt") => "XSLT",
+        ("Plain Text", "csv") => "CSV",
+        ("Plain Text", "tsv") => "TSV",
+        _ => mode,
+    }
+}
 pub fn detect(filename: &str) -> &'static Language {
     let lower = filename.to_ascii_lowercase();
+    if lower.starts_with(".env.") {
+        return named("Environment").unwrap();
+    }
     let (stem, extension) = lower.rsplit_once('.').unwrap_or((&lower, ""));
     ALL.iter()
         .find(|language| {
@@ -251,6 +304,26 @@ pub fn named(name: &str) -> Option<&'static Language> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn configuration_modes_and_display_names_preserve_dialect_rules() {
+        for (file, mode) in [
+            (".ENV.local", "Environment"),
+            (".env", "Environment"),
+            ("a.INI", "INI"),
+            ("build.properties", "Properties"),
+            ("app.conf", "Configuration"),
+            ("app.Dart", "Dart"),
+            ("App.Vue", "Vue"),
+            ("App.svelte", "Svelte"),
+            ("x.JSONL", "JSONL"),
+            ("y.NDJSON", "NDJSON"),
+            ("a.jsonc", "JSONC"),
+            ("a.TSX", "TSX"),
+        ] {
+            assert_eq!(dialect(detect(file).name, file), mode);
+        }
+        assert_eq!(dialect("Plain Text", "a.jsonc"), "Plain Text");
+    }
     #[test]
     fn server_ids_follow_language_and_dialect_including_manual_override() {
         for (file, id) in [
@@ -300,4 +373,43 @@ mod tests {
         assert_eq!(detect("lib.rs").comment, Some("//"));
         assert_eq!(named("Shell-Unix-Generic").unwrap().name, "Bash");
     }
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ProjectRule {
+    pub root: std::path::PathBuf,
+    pub extension: String,
+    pub language: String,
+}
+
+pub fn mapped(rules: &[ProjectRule], path: &std::path::Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?;
+    let rule = rules
+        .iter()
+        .filter(|rule| {
+            rule.root.is_absolute()
+                && path.starts_with(&rule.root)
+                && ext.eq_ignore_ascii_case(&rule.extension)
+        })
+        .max_by_key(|rule| rule.root.components().count())?;
+    named(&rule.language).map(|language| language.name)
+}
+#[test]
+fn extension_mapping_is_scoped_and_most_specific_wins() {
+    let base = std::env::temp_dir();
+    let rules = [
+        ProjectRule {
+            root: base.join("demo"),
+            extension: "h".into(),
+            language: "C++".into(),
+        },
+        ProjectRule {
+            root: base.join("demo/lib"),
+            extension: "h".into(),
+            language: "C".into(),
+        },
+    ];
+    assert_eq!(mapped(&rules, &base.join("demo/example.H")), Some("C++"));
+    assert_eq!(mapped(&rules, &base.join("demo/lib/example.h")), Some("C"));
+    assert_eq!(mapped(&rules, &base.join("demo2/example.h")), None);
 }

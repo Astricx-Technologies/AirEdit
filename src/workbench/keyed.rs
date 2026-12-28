@@ -25,6 +25,16 @@ pub struct Change {
 }
 
 impl Change {
+    // An empty CSV field still exists in both files. A missing record or
+    // property has an insertion prepared on the side with the empty span.
+    pub(super) fn absent(&self, side: usize) -> bool {
+        self.spans[side].is_empty() && self.insert[side].is_some()
+    }
+
+    pub(super) fn one_sided(&self) -> bool {
+        self.absent(0) || self.absent(1)
+    }
+
     // Generated inserts already include JSON separators or reordered CSV
     // columns. Otherwise the peer's original span can be copied directly.
     pub(super) fn transfer(&self, side: usize) -> (Range<usize>, Option<&Arc<String>>) {

@@ -292,10 +292,11 @@ impl Grid {
                     let start = (data.offsets(side).at(n - 1) as usize).saturating_sub(*base);
                     if let Some(part) = bytes.get(start..start + l.text.len()) {
                         // draw_diff_line supplies the row background itself.
-                        l.style.extend(
-                            part.iter()
-                                .map(|&s| if (b'I'..=b'P').contains(&s) { s - 8 } else { s }),
-                        );
+                        l.style.extend(part.iter().map(|&s| match s {
+                            b'I'..=b'P' => s - CHANGED,
+                            b'X'..=b'_' => s - UNPAIRED,
+                            _ => s,
+                        }));
                     }
                 }
                 if let Some((found, from, to)) = search_hit.get()
@@ -309,11 +310,22 @@ impl Grid {
                     }
                 }
                 let top = y + (row as i32 * height - offset);
+                let change = line.as_ref().and_then(|l| {
+                    if !matches!(l.mark, Mark::Added | Mark::Removed) {
+                        return None;
+                    }
+                    let i = data.alignment.unified_hit(row)?;
+                    let block = data.alignment.hunks.at(i);
+                    let side = usize::from(l.old.is_none());
+                    let relative = l.old.or(l.new)? - 1 - block[side].start;
+                    Some((i, data.unpaired(i, &block, relative)))
+                });
                 draw_diff_line(
                     line.as_ref(),
                     (x, top, w, height),
                     p,
                     Some(metrics.gutter.get()),
+                    change.map(|(_, missing)| missing),
                     draw_scroll.value() as i32,
                     draw_editor.text_size(),
                 );
@@ -323,8 +335,7 @@ impl Grid {
                 }
                 let highlighted = selected.as_ref().is_some_and(|range| range.contains(&row));
                 if let Some(line) = line.as_ref()
-                    && matches!(line.mark, Mark::Added | Mark::Removed)
-                    && let Some(i) = data.alignment.unified_hit(row)
+                    && let Some((i, missing)) = change
                 {
                     // Removed rows all precede added rows. Map by source line,
                     // never use the unified row number as an array index.
@@ -352,7 +363,7 @@ impl Grid {
                                 edge(mark.start),
                                 edge(mark.end),
                                 top + height,
-                                change_colors(p, side == 1).0,
+                                change_colors(p, missing).0,
                                 highlighted,
                             );
                         }
@@ -536,7 +547,7 @@ impl CompareView {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn focused_unified(&self) -> Option<(usize, String)> {
         let body = &self.model.grid.body;
         if !self.unified() || !body.has_focus() || !crate::editor::focus::in_focus_order(body) {

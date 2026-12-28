@@ -9,12 +9,13 @@ use fltk::{app, enums::Event, prelude::*};
 // Private FLTK events, sent directly on the UI thread. No global event
 // state, raw widget handles or native keystrokes are retained or changed.
 const FIRST: i32 = 0x4100;
-const LOCAL: [Action; 8] = [
+const LOCAL: [Action; 9] = [
     Action::Compare(Previous),
     Action::Compare(Next),
     Action::Compare(CopyLeft),
     Action::Compare(CopyRight),
     Action::Compare(Swap),
+    Action::Compare(Rescan),
     Action::Compare(IgnoreWhitespace),
     Action::Undo,
     Action::Redo,

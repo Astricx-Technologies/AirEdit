@@ -339,9 +339,9 @@ impl Run {
                     ));
                 }
                 if side == 1 {
-                    pane.x() - 11
+                    pane.x() - 14
                 } else {
-                    pane.x() + pane.w() + 11
+                    pane.x() + pane.w() + 14
                 }
             };
             native::click(&editor.ui.window, (x, y))?;

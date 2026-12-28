@@ -440,7 +440,10 @@ pub(crate) fn use_test_point() {
     }
 }
 
-pub(crate) fn click(window: &Window, (x, y): (i32, i32)) -> Result<(), String> {
+pub(crate) fn click(window: &Window, point: (i32, i32)) -> Result<(), String> {
+    click_count(window, point, 1)
+}
+pub(crate) fn click_count(window: &Window, (x, y): (i32, i32), count: isize) -> Result<(), String> {
     if !(0..window.width()).contains(&x) || !(0..window.height()).contains(&y) {
         return Err(format!("Pointer target outside the test window at {x}/{y}"));
     }
@@ -454,7 +457,7 @@ pub(crate) fn click(window: &Window, (x, y): (i32, i32)) -> Result<(), String> {
     };
     for ty in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
         let event=NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-            ty,location,NSEventModifierFlags::empty(),0.,window.windowNumber(),None,0,1,if ty==NSEventType::LeftMouseDown{1.}else{0.}
+            ty,location,NSEventModifierFlags::empty(),0.,window.windowNumber(),None,0,count,if ty==NSEventType::LeftMouseDown{1.}else{0.}
         ).ok_or("Cannot construct pointer event")?;
         TEST_POINT.set(Some((x, y)));
         // NSWindow ignores mouse events by design for unattended tests.

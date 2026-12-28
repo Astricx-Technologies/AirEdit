@@ -13,6 +13,7 @@ pub enum Tool {
     JsonValidate,
     XmlFormat,
     SqlFormat,
+    SqlWith(SqlDialect),
     Base64Encode,
     Base64Decode,
     UrlEncode,
@@ -31,7 +32,42 @@ pub enum Target {
     Paste(std::ops::Range<i32>),
 }
 
+pub mod config;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SqlDialect {
+    #[default]
+    Generic,
+    PostgreSql,
+    SqlServer,
+}
+impl SqlDialect {
+    pub const ALL: [Self; 3] = [Self::Generic, Self::PostgreSql, Self::SqlServer];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Generic => "Generic SQL",
+            Self::PostgreSql => "PostgreSQL",
+            Self::SqlServer => "SQL Server",
+        }
+    }
+    pub fn apply(self, tool: Tool) -> Tool {
+        if tool == Tool::SqlFormat && self != Self::Generic {
+            Tool::SqlWith(self)
+        } else {
+            tool
+        }
+    }
+}
+mod json_check;
+pub use json_check::check_json;
+
 pub enum Output {
+    Image(String, crate::media::Preview),
+    Validation(usize, Vec<(i32, String)>),
+    ConfigIssue(i32, usize, &'static str),
+    MaskedKeys(Vec<(i32, String)>),
+    Formatted(String),
+    Outline(Vec<(i32, String)>),
     Summary(String),
     StackTrace(String),
     Preview(String),
@@ -51,10 +87,17 @@ pub fn transform(tool: Tool, text: &str) -> Result<Output, String> {
             json_output(text, 2, false)?
         }
         XmlFormat => format_xml(text)?,
-        SqlFormat => sqlformat::format(
+        SqlFormat | SqlWith(_) => sqlformat::format(
             text,
             &sqlformat::QueryParams::None,
-            &sqlformat::FormatOptions::default(),
+            &sqlformat::FormatOptions {
+                dialect: match tool {
+                    SqlWith(SqlDialect::PostgreSql) => sqlformat::Dialect::PostgreSql,
+                    SqlWith(SqlDialect::SqlServer) => sqlformat::Dialect::SQLServer,
+                    _ => sqlformat::Dialect::Generic,
+                },
+                ..Default::default()
+            },
         ),
         Base64Encode => STANDARD.encode(text),
         Base64Decode => {
@@ -73,7 +116,7 @@ pub fn transform(tool: Tool, text: &str) -> Result<Output, String> {
             )));
         }
     };
-    if matches!(tool, JsonFormat | XmlFormat | SqlFormat) {
+    if matches!(tool, JsonFormat | XmlFormat | SqlFormat | SqlWith(_)) {
         return formatted_range(text, &changed).map(Output::Replace);
     }
     Ok(Output::Replace(changed))
@@ -81,7 +124,7 @@ pub fn transform(tool: Tool, text: &str) -> Result<Output, String> {
 
 // Keep formatters from joining the selection to its neighbours or forcing
 // text after it onto another line. This also preserves the file's final LF.
-fn formatted_range(input: &str, output: &str) -> Result<String, String> {
+pub(crate) fn formatted_range(input: &str, output: &str) -> Result<String, String> {
     let body = input.trim_ascii();
     if body.is_empty() {
         return Ok(input.to_owned());
@@ -201,6 +244,64 @@ fn indent(result: &mut String, depth: usize, width: usize) {
     result.extend(std::iter::repeat_n(character, count));
 }
 
+/// Index element names, never text or attribute values. No DTD expansion,
+/// network access, stylesheet execution or SVG rendering.
+pub fn xml_outline(source: &str) -> Result<Output, String> {
+    if source.len() > MAX_BYTES {
+        return Err("XML outline supports up to 2 MiB.".into());
+    }
+    let mut reader = Reader::from_str(source);
+    let mut positions = Vec::new();
+    let (mut depth, mut roots, mut line, mut last) = (0usize, 0, 1i32, 0);
+    loop {
+        let offset = reader.buffer_position() as usize;
+        let event = reader.read_event().map_err(error)?;
+        match &event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                if depth == 0 {
+                    roots += 1;
+                }
+                if depth >= 128 {
+                    return Err("XML nesting exceeds 128 levels.".into());
+                }
+                if positions.len() == 2000 {
+                    return Err(
+                        "Outline supports up to 2,000 elements. Use Find for larger documents."
+                            .into(),
+                    );
+                }
+                line += memchr::memchr_iter(b'\n', &source.as_bytes()[last..offset]).count() as i32;
+                last = offset;
+                let name: String = tag.name().as_ref().chars().take(80).collect();
+                positions.push((line, format!("{}<{name}>", "  ".repeat(depth.min(12)))));
+                if matches!(event, Event::Start(_)) {
+                    depth += 1;
+                }
+            }
+            Event::End(_) => depth = depth.checked_sub(1).ok_or("Unexpected closing tag.")?,
+            Event::DocType(_) => return Err("DTD documents require a DTD-aware viewer.".into()),
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    if depth != 0 || roots != 1 {
+        return Err("Expected one complete XML root.".into());
+    }
+    Ok(Output::Outline(positions))
+}
+
+#[test]
+fn xml_navigation_is_bounded_and_does_not_expose_attributes() {
+    let Output::Outline(lines) =
+        xml_outline("<?xml version=\"1.0\"?>\n<a>\n <b key=\"secret\"/>text\n</a>").unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(lines, [(2, "<a>".to_string()), (3, "  <b>".to_string())]);
+    assert!(xml_outline("<!DOCTYPE a><a/>").is_err());
+    assert!(xml_outline("<a><b></a>").is_err());
+    assert!(xml_outline(&format!("<root>{}</root>", "<x/>".repeat(2000))).is_err());
+}
 fn format_xml(source: &str) -> Result<String, String> {
     const MAX_DEPTH: usize = 128;
     if source.len() > MAX_BYTES {

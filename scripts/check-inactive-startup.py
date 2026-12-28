@@ -218,8 +218,9 @@ def sample(binary, capture, fixture, source, *, cache=None, expected=None):
         if secondary:
             state = root / "state"
             if ("PASS independent window, shortcut profile" not in log
-                    or "PASS recovery warning survives private tab and temporary status" not in log
+                    or "PASS independent checkpoint, private tab and temporary status" not in log
                     or (state / "session.lock").exists()
+                    or not (state / "window-1/session.json").is_file()
                     or any((state / k).read_text() != v for k, v in originals.items())):
                 raise SystemExit(f"Independent window changed recovery or preferences\n{log}")
         if (code or "panicked at" in log or log.count("PASS inactive, invisible window") != (1 if paged else 2)

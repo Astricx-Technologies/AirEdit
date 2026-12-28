@@ -7,6 +7,94 @@ use fltk::dialog::{FileDialog, FileDialogAction, FileDialogOptions, FileDialogTy
 use std::path::Path;
 
 pub(super) use crate::session::MAX_TABS;
+#[derive(Clone, Copy)]
+pub(super) enum Inspect {
+    Preview,
+    Hex,
+    External,
+    #[cfg(target_os = "macos")]
+    QuickLook,
+    Source,
+    Reveal,
+}
+
+impl Editor {
+    fn offer_inspection(&mut self, path: PathBuf, info: &crate::large::Container) {
+        use Inspect::*;
+        let mut rows = Vec::new();
+        let mut add = |title: &str, action| {
+            rows.push((
+                title.into(),
+                palette::Choice::InspectFile(path.clone(), action),
+            ))
+        };
+        if info.image {
+            add("Preview image · Read only", Preview);
+        }
+        if info.audio {
+            add("Preview waveform · Read only", Preview);
+        }
+        if info.source {
+            add("Open RTF source…", Source);
+        }
+        #[cfg(target_os = "macos")]
+        if info.external && !info.image {
+            add("Preview in Quick Look…", QuickLook);
+        }
+        add("Inspect bytes in Hex Viewer", Hex);
+        if info.external {
+            add("Open in default app…", External);
+        }
+        add(
+            if cfg!(windows) {
+                "Show in Explorer"
+            } else if cfg!(target_os = "macos") {
+                "Show in Finder"
+            } else {
+                "Show in folder"
+            },
+            Reveal,
+        );
+        self.choices(
+            &format!(
+                "{info} · {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ),
+            rows,
+        );
+    }
+
+    pub(super) fn inspect_file(&mut self, path: PathBuf, choice: Inspect) {
+        match choice {
+            Inspect::Preview => self.preview_image(path),
+            Inspect::Hex => self.open_hex(path),
+            #[cfg(target_os = "macos")]
+            Inspect::QuickLook => {
+                if let Err(e) = super::file_menu::quick_look(&path) {
+                    self.error("Could not open Quick Look", e);
+                }
+            }
+            Inspect::Source => self.retry_encoding(path),
+            Inspect::Reveal => {
+                if let Err(e) = super::file_menu::reveal(&path) {
+                    self.error("Could not show the file", e);
+                }
+            }
+            Inspect::External => if self.ui.confirm_change(
+                "Open in the default app?",
+                &format!(
+                    "{}\n\nOnly open files you trust. The other app controls playback and editing.",
+                    path.display()
+                ),
+                "Open",
+                false,
+            ) && let Err(e) = super::file_menu::external_viewer(&path)
+            {
+                self.error("Could not open in the default app", e);
+            },
+        }
+    }
+}
 pub(super) const MAX_OPEN_BYTES: usize = 288 * 1024 * 1024;
 
 fn picker_directory<'a>(path: Option<&'a Path>, root: Option<&'a Path>) -> Option<&'a Path> {
@@ -498,10 +586,23 @@ impl Editor {
                     && error.kind() == std::io::ErrorKind::InvalidData
                     && path.is_file() =>
             {
+                if let Some(info) = error
+                    .get_ref()
+                    .and_then(|e| e.downcast_ref::<crate::large::Container>())
+                    && (info.image || info.external || info.audio)
+                {
+                    self.offer_inspection(path, info);
+                    return;
+                }
                 use crate::ui::OpenFallback;
                 match self.ui.open_fallback(&path, &error) {
                     OpenFallback::Hex => self.open_hex(path),
                     OpenFallback::Encoding => self.retry_encoding(path),
+                    OpenFallback::Reveal => {
+                        if let Err(e) = super::file_menu::reveal(&path) {
+                            self.error("Could not show the file", e);
+                        }
+                    }
                     OpenFallback::Cancel => {}
                 }
                 return;
@@ -586,6 +687,7 @@ impl Editor {
                 }
             }
             document.language = self.documents[index].language.clone();
+            document.wrap = self.documents[index].wrap;
             document.pinned = self.documents[index].pinned;
             if document.large.is_none() {
                 document
@@ -772,6 +874,8 @@ impl Editor {
         self.highlighter.forget(closed.id);
         self.tab_styles.forget(closed.id);
         self.writing.forget_locations(closed.id);
+        self.snapshots
+            .retain(|&src, track| src != closed.id && track.live != closed.id);
         self.note_failures.remove(&closed.id);
         self.page_edits.remove(&closed.id);
         self.folder_state.sheets.remove(&closed.id);
@@ -805,6 +909,12 @@ impl Editor {
                 self.ui.set_workbench_active(false);
             }
             self.bind_active();
+            // Removing a workbench page also destroys its focused widget. Rebind
+            // keyboard input even when the next source tab already existed.
+            if self.settings_overlay.is_none() && !self.ui.palette_visible() && !self.ui.find_open()
+            {
+                self.focus_content();
+            }
             if new_starter {
                 self.advance_opens(None);
             }

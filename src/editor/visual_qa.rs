@@ -30,6 +30,8 @@ mod git_flow;
 #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
 mod hex_flow;
 mod input_flow;
+#[cfg(feature = "desktop-qa")]
+mod inspection;
 #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
 mod inspector_flow;
 #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
@@ -398,6 +400,12 @@ impl Run {
             self.setup_trackpad(editor);
             return Ok(());
         }
+        if self.state == "data-lens" {
+            editor.set_theme(self.theme);
+            editor.open_draft("orders.json".into(), "");
+            self.schedule_tick(editor);
+            return Ok(());
+        }
         if self.state == "quit-session" {
             editor.set_theme(self.theme);
             let dir = self.capture.with_extension("state");
@@ -423,7 +431,36 @@ impl Run {
             return Ok(());
         }
         #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
-        if self.state == "format-keys" {
+        if self.state == "word-pick" || self.state == "word-pick-large" {
+            editor.set_theme(self.theme);
+            let code = "package com.airedit.cargo;\n\npublic class ShipmentService {\n    private final ShipmentRepository repository;\n\n    public Shipment findShipment(Long shipmentId) {\n        Shipment shipment = repository.findById(shipmentId);\n        if (shipment == null) {\n            throw new ShipmentNotFoundException(shipmentId);\n        }\n        return shipment;\n    }\n}\n";
+            let source = if self.state == "word-pick-large" {
+                code.repeat(1500)
+            } else {
+                code.into()
+            };
+            editor.open_draft("ShipmentService.java".into(), &source);
+            self.schedule_tick(editor);
+            return Ok(());
+        }
+        #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+        if matches!(self.state.as_str(), "format-keys" | "daily-workflow") {
+            editor.set_theme(self.theme);
+            self.schedule_tick(editor);
+            return Ok(());
+        }
+        #[cfg(feature = "desktop-qa")]
+        if matches!(
+            self.state.as_str(),
+            "workspace-layout"
+                | "data-view"
+                | "scope-tree"
+                | "file-types"
+                | "svg-static"
+                | "config-picker"
+                | "toolbar-pins"
+                | "raster-static"
+        ) {
             editor.set_theme(self.theme);
             self.schedule_tick(editor);
             return Ok(());
@@ -887,6 +924,15 @@ impl Run {
         app::add_timeout3(delay, move |_| sender.send(Message::VisualTick));
     }
 
+    // Opt-in frame grabs use the live widget tree. Keep the native bitmap
+    // readback and the extra dwell out of performance tests and normal runs.
+    #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+    fn motion_frame(&self, window: &mut impl WindowExt, stage: &str) -> Result<(), String> {
+        app::flush();
+        let suffix = format!("{stage}-{:05}.png", self.started.elapsed().as_millis());
+        capture_client(window, &self.capture.with_extension(suffix))
+    }
+
     pub fn tick(&mut self, editor: &mut Editor) -> Result<bool, String> {
         // A prohibited background process can miss the initial toolkit
         // Show. FLTK omits line numbers and focus events for hidden clients.
@@ -1052,6 +1098,149 @@ impl Run {
         #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
         if self.is_transfer_test() {
             return self.check_transfer_test(editor);
+        }
+        if self.state == "data-lens" {
+            use crate::workbench::lens::Event;
+            const INPUT: &str = r#"{"shipments":[{"tracking":"AE-1001","city":"Hamburg","price":470},{"tracking":"AE-1002","city":"Delhi","price":187}]}"#;
+            let action = |editor: &mut Editor, event| {
+                let token = editor.lens_serial;
+                editor.handle(Message::Lens(token, event));
+            };
+            #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+            if std::env::var_os("AIREDIT_CAPTURE_STEPS").is_some()
+                && matches!(self.review_step, 1 | 2 | 4)
+                && !editor.lens_busy
+            {
+                app::flush();
+                let suffix = format!(
+                    "step-{}-{:04}.png",
+                    self.review_step,
+                    self.issued_at.elapsed().as_millis()
+                );
+                capture_client(&mut editor.ui.window, &self.capture.with_extension(suffix))?;
+            }
+            if editor.lens_busy {
+                return Ok(false);
+            }
+            match self.review_step {
+                0 => {
+                    // Use only a disposable X server's clipboard for a native paste.
+                    if cfg!(all(target_os = "linux", feature = "desktop-qa"))
+                        && std::env::var_os("AIREDIT_QA_ISOLATED_CLIPBOARD").is_some()
+                    {
+                        app::copy(INPUT);
+                        app::paste_text(&editor.ui.editor);
+                        self.review_step += 1;
+                        self.issued_at = Instant::now();
+                        eprintln!("CHECK native clipboard paste");
+                        return Ok(false);
+                    }
+                    editor.document().buffer.replace(0..0, INPUT);
+                    editor.move_cursor(INPUT.len() as i32);
+                    editor.handle(Message::Pasted(
+                        crate::multicursor::Origin::new(
+                            &editor.ui.editor,
+                            editor.ui.active_on_right(),
+                        ),
+                        0,
+                    ));
+                }
+                1 => {
+                    if self.issued_at.elapsed() < Duration::from_millis(260) {
+                        return Ok(false);
+                    }
+                    if editor.lens.is_none() {
+                        return Err("Missing paste chip".into());
+                    }
+                    capture_client(
+                        &mut editor.ui.window,
+                        &self.capture.with_extension("chip.png"),
+                    )?;
+                    action(editor, Event::Preview);
+                }
+                2 => {
+                    if self.issued_at.elapsed() < Duration::from_millis(260) {
+                        return Ok(false);
+                    }
+                    if editor
+                        .ui
+                        .lens_bounds
+                        .is_none_or(|(x, _, _, _)| editor.ui.editor.x() + editor.ui.editor.w() > x)
+                    {
+                        return Err("Source overlaps preview".into());
+                    }
+                    if editor.lens.is_none() || editor.document().buffer.text() != INPUT {
+                        return Err("Preview changed the paste".into());
+                    }
+                    capture_client(&mut editor.ui.window, &self.capture)?;
+                    action(editor, Event::Next);
+                }
+                3 => {
+                    #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+                    if std::env::var_os("AIREDIT_CAPTURE_STEPS").is_some() {
+                        self.motion_frame(&mut editor.ui.window, "four")?;
+                    }
+                    action(editor, Event::Apply);
+                    if !editor
+                        .document()
+                        .buffer
+                        .text()
+                        .contains("\n    \"shipments\"")
+                    {
+                        return Err("Four-space preview was not applied".into());
+                    }
+                }
+                4 => {
+                    if self.issued_at.elapsed() < Duration::from_millis(230) {
+                        return Ok(false);
+                    }
+                    capture_client(
+                        &mut editor.ui.window,
+                        &self.capture.with_extension("receipt.png"),
+                    )?;
+                    action(editor, Event::Undo);
+                    if editor.document().buffer.text() != INPUT {
+                        return Err("Lens undo merged with paste".into());
+                    }
+                    editor.action(Action::DataLens);
+                }
+                _ => {
+                    editor.document().buffer.replace(0..0, " ");
+                    action(editor, Event::Apply);
+                    if editor.document().buffer.text() != format!(" {INPUT}") {
+                        return Err("Stale preview applied".into());
+                    }
+                    eprintln!(
+                        "PASS paste suggestion, preview, indent, apply, separate undo and stale revision"
+                    );
+                    return Ok(true);
+                }
+            }
+            self.review_step += 1;
+            self.issued_at = Instant::now();
+            return Ok(false);
+        }
+        #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+        if matches!(self.state.as_str(), "word-pick" | "word-pick-large") {
+            return self.word_pick(editor);
+        }
+        #[cfg(feature = "desktop-qa")]
+        if matches!(
+            self.state.as_str(),
+            "workspace-layout"
+                | "data-view"
+                | "scope-tree"
+                | "file-types"
+                | "svg-static"
+                | "config-picker"
+                | "toolbar-pins"
+                | "raster-static"
+        ) {
+            return self.check_inspection(editor);
+        }
+        #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+        if self.state == "daily-workflow" {
+            return self.check_daily(editor);
         }
         #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
         if self.state == "format-keys" {
@@ -1699,6 +1888,35 @@ impl Run {
             return self.file_chooser_step(editor);
         }
         #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+        if self.state == "workspace" && std::env::var_os("AIREDIT_CAPTURE_STEPS").is_some() {
+            if editor.index_loading {
+                return Ok(false);
+            }
+            self.motion_frame(
+                &mut editor.ui.window,
+                &format!("files-{}", self.review_step),
+            )?;
+            if self.issued_at.elapsed() < Duration::from_millis(300) {
+                return Ok(false);
+            }
+            match self.review_step {
+                0 => editor.ui.set_project_open(false),
+                1 => editor.ui.set_project_open(true),
+                2 => editor.activate(2),
+                3 => editor.activate(0),
+                _ => {
+                    if editor.active != 0 || !editor.ui.project_open() {
+                        return Err("Workspace motion changed the active tab or sidebar".into());
+                    }
+                    capture_client(&mut editor.ui.window, &self.capture)?;
+                    return Ok(true);
+                }
+            }
+            self.review_step += 1;
+            self.issued_at = Instant::now();
+            return Ok(false);
+        }
+        #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
         if self.state == "sidebar" {
             return self.sidebar_step(editor);
         }
@@ -2232,10 +2450,38 @@ impl Run {
                 return Ok(false);
             }
         }
+        #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+        if self.state == "editor-settings"
+            && std::env::var_os("AIREDIT_CAPTURE_STEPS").is_some()
+            && !self.tested_key
+        {
+            app::flush();
+            let suffix = format!(
+                "enter-{:04}.png",
+                (editor.settings_slide.fraction * 1000.) as u32
+            );
+            capture_client(&mut editor.ui.window, &self.capture.with_extension(suffix))?;
+        }
         if self.state == "editor-settings"
             && editor.settings_slide.fraction >= 1.
             && !self.tested_key
         {
+            #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+            if std::env::var_os("AIREDIT_CAPTURE_STEPS").is_some() && self.review_step < 3 {
+                self.motion_frame(
+                    &mut editor.ui.window,
+                    &format!("toggle-{}", self.review_step),
+                )?;
+                if self.issued_at.elapsed() < Duration::from_millis(305) {
+                    return Ok(false);
+                }
+                if self.review_step < 2 {
+                    editor.action(Action::ToggleIndent);
+                }
+                self.review_step += 1;
+                self.issued_at = Instant::now();
+                return Ok(false);
+            }
             self.tested_key = true;
             let old = editor.auto_indent;
             editor.action(Action::ToggleIndent);
@@ -2248,6 +2494,10 @@ impl Run {
             return Ok(false);
         }
         if self.state == "settings-closing" {
+            #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+            if std::env::var_os("AIREDIT_CAPTURE_STEPS").is_some() {
+                self.motion_frame(&mut editor.ui.window, "close")?;
+            }
             if editor.settings_overlay.is_some() {
                 return Ok(false);
             }
@@ -2277,17 +2527,70 @@ impl Run {
             else {
                 return Ok(false);
             };
+            if !view.is_current() {
+                return Ok(false);
+            }
             let snapshot = view.source();
-            if !snapshot.before.flat().unwrap().contains("initial value")
-                || !snapshot.after.flat().unwrap().contains("current value")
-                || view.qa_can_copy(0)
-                || !view.qa_can_copy(1)
-            {
+            let (old, live) = (
+                snapshot.before.flat().unwrap(),
+                snapshot.after.flat().unwrap(),
+            );
+            if view.qa_can_copy(0) || !view.qa_can_copy(1) || !live.contains("Delhi") {
                 return Err("Invalid local version or transfer permissions".into());
             }
-            eprintln!(
-                "PASS local history opens the original read-only and leaves the current side editable"
-            );
+            let id = editor.document().id;
+            match self.review_step {
+                0 => {
+                    #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+                    if std::env::var_os("AIREDIT_CAPTURE_STEPS").is_some() {
+                        self.motion_frame(&mut editor.ui.window, "scrub")?;
+                    }
+                    if !old.contains("Pune") {
+                        return Err("Unexpected initial snapshot".into());
+                    }
+                    drop(snapshot);
+                    editor.handle(Message::HistoryStep(id, 1));
+                }
+                1 => {
+                    if !old.contains("Jaipur") || !old.contains("187") || !live.contains("224") {
+                        return Err("Scrub failed".into());
+                    }
+                    let pos = live.find("224").unwrap() as i32;
+                    view.editor(1).set_insert_position(pos);
+                    drop(snapshot);
+                    if !self.switched_commit {
+                        self.switched_commit = true;
+                        self.issued_at = Instant::now();
+                        return Ok(false);
+                    }
+                    capture_client(
+                        &mut editor.ui.window,
+                        &self.capture.with_extension("before.png"),
+                    )?;
+                    editor
+                        .pages
+                        .get_mut(&id)
+                        .unwrap()
+                        .comparison
+                        .as_mut()
+                        .unwrap()
+                        .qa_restore_line(pos);
+                }
+                _ => {
+                    if !live.contains("187") || live.contains("224") || !old.contains("Jaipur") {
+                        return Err("Line restoration failed".into());
+                    }
+                    eprintln!(
+                        "PASS local history opens the original read-only and leaves the current side editable"
+                    );
+                    eprintln!("PASS scrub and restore price 187 while keeping Delhi");
+                    capture_client(&mut editor.ui.window, &self.capture)?;
+                    return Ok(true);
+                }
+            }
+            self.issued_at = Instant::now();
+            self.review_step += 1;
+            return Ok(false);
         }
         #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
         if self.state == "compare-arrows" && !self.switched_commit {
@@ -3243,6 +3546,18 @@ impl Run {
             eprintln!("PASS final styles after rediff");
         }
         if self.state == "compare-transfer" && !self.limit_undone {
+            #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+            if std::env::var_os("AIREDIT_CAPTURE_STEPS").is_some() {
+                let step = if self.switched_commit {
+                    "transfer"
+                } else {
+                    "original"
+                };
+                self.motion_frame(&mut editor.ui.window, step)?;
+                if self.switched_commit && self.issued_at.elapsed() < Duration::from_millis(530) {
+                    return Ok(false);
+                }
+            }
             let id = editor.document().id;
             let page = &editor.pages[&id];
             let view = page.comparison.as_ref().ok_or("Missing comparison")?;
@@ -4222,6 +4537,7 @@ impl Run {
                 }
                 editor.restoring = Some(crate::session::Workspace {
                     name: "Text cleanup".into(),
+                    layout: None,
                     root: None,
                     selected: paths[0].clone(),
                     split: Some(paths[1].clone()),
@@ -4444,30 +4760,38 @@ impl Run {
             "local-history" => {
                 let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
                 let dir = temp.path().canonicalize().map_err(|e| e.to_string())?;
-                let path = dir.join("notes.txt");
-                std::fs::write(&path, "Release notes\ninitial value\n")
-                    .map_err(|e| e.to_string())?;
-                let source = crate::files::load(&path, None).map_err(|e| e.to_string())?;
+                let path = dir.join("orders.json");
+                let sample = |city: &str, price: u32| {
+                    format!(
+                        "{{\n    \"tracking\": \"AE-1002\",\n    \"origin\": \"Mumbai\",\n    \"destination\": \"{city}\",\n    \"price\": {price},\n    \"weightKg\": 12.5,\n    \"status\": \"In transit\"\n}}\n"
+                    )
+                };
                 let folder = dir.join("history");
-                crate::history::capture(&folder, &path, &source.stamp, source.format.encoding)
-                    .map_err(|e| e.to_string())?;
-                std::fs::write(&path, "Release notes\ncurrent value\n")
-                    .map_err(|e| e.to_string())?;
+                for (city, price) in [("Jaipur", 187), ("Pune", 208)] {
+                    std::fs::write(&path, sample(city, price)).map_err(|e| e.to_string())?;
+                    let source = crate::files::load(&path, None).map_err(|e| e.to_string())?;
+                    crate::history::capture(&folder, &path, &source.stamp, source.format.encoding)
+                        .map_err(|e| e.to_string())?;
+                }
+                std::fs::write(&path, sample("Delhi", 224)).map_err(|e| e.to_string())?;
                 let id = editor.next_id();
                 editor.documents.push(Document::loaded(
                     id,
                     crate::files::load(&path, None).map_err(|e| e.to_string())?,
                 ));
                 editor.activate(editor.documents.len() - 1);
-                let version = crate::history::versions(&folder, &path)
-                    .map_err(|e| e.to_string())?
-                    .pop()
-                    .ok_or("Version missing")?;
+                let list =
+                    Arc::new(crate::history::versions(&folder, &path).map_err(|e| e.to_string())?);
+                if list.len() != 2 {
+                    return Err("Versions missing".into());
+                }
                 editor.handle(Message::HistoryText(
                     id,
                     path,
-                    "Local · notes.txt".into(),
-                    crate::history::read(&version),
+                    "Local · orders.json".into(),
+                    crate::history::read(&list[0]),
+                    list,
+                    0,
                 ));
                 self.scratch = Some(temp);
             }
@@ -4834,7 +5158,15 @@ impl Run {
                 }
                 eprintln!("PASS table source, edit, undo, redo");
                 #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
-                row_flow::table(editor, self.state == "table-range")?;
+                {
+                    row_flow::table(editor, self.state == "table-range")?;
+                    if self.state == "table" {
+                        editor.grids.get_mut(&id).unwrap().qa_pin_headers();
+                        if editor.documents[source].buffer.text() != before.replace("165", "187") {
+                            return Err("Pinning table headers changed source text".into());
+                        }
+                    }
+                }
             }
             "writing" => {
                 editor.jump_to_line(12);

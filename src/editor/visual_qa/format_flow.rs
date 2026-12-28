@@ -43,6 +43,84 @@ fn check_chord(editor: &Editor, key: char, modifiers: Shortcut, hint: &str) -> R
 }
 
 impl Run {
+    pub(super) fn check_daily(&mut self, editor: &mut Editor) -> Result<bool, String> {
+        if editor.tool_running {
+            return Ok(false);
+        }
+        match self.review_step {
+            0 => {
+                editor.open_draft("Orders.json".into(), JSON);
+                editor.open_draft("Notes.txt".into(), "hello");
+                editor.open_draft("Orders.xml".into(), XML);
+                let first = editor.active - 2;
+                editor.activate(first);
+                if !editor.recent_tabs {
+                    editor.action(Action::RecentTabs);
+                }
+                editor.action(Action::StepTab(false));
+                if editor.document().name != "Orders.xml" {
+                    return Err("Recent order lost previous tab".into());
+                }
+                editor.handle(Message::EndTabCycle);
+                editor.action(Action::StepTab(false));
+                if editor.document().name != "Orders.json" {
+                    return Err("Ctrl release did not restart cycling".into());
+                }
+                editor.handle(Message::EndTabCycle);
+                let default = editor.word_wrap;
+                editor.action(Action::FileWrap);
+                if editor.document().wrap != Some(!default) || editor.word_wrap != default {
+                    return Err("Wrap leak".into());
+                }
+                editor.activate(first + 2);
+                if editor.document().wrap.is_some() {
+                    return Err("Wrap escaped the document".into());
+                }
+                editor.action(Action::XmlOutline);
+            }
+            1 => {
+                if !editor.ui.palette_input.visible_r() || editor.document().buffer.text() != XML {
+                    return Err("Outline failed".into());
+                }
+                editor.close_palette();
+                editor.activate(editor.active - 2);
+                editor.action(Action::PreviewFormat);
+            }
+            _ => {
+                if editor
+                    .pages
+                    .get(&editor.document().id)
+                    .and_then(|p| p.comparison.as_ref())
+                    .is_none_or(|v| v.pending || !v.is_current())
+                {
+                    return Ok(false);
+                }
+                let Output::Replace(expected) = tools::transform(Tool::JsonFormat, JSON)? else {
+                    return Err("Missing expected text".into());
+                };
+                if !editor
+                    .documents
+                    .iter()
+                    .any(|d| d.read_only && d.buffer.text() == expected)
+                    || !editor
+                        .documents
+                        .iter()
+                        .any(|d| d.name == "Orders.json" && d.buffer.text() == JSON)
+                {
+                    return Err("Preview changed source or lost snapshot".into());
+                }
+                app::flush();
+                capture_client(&mut editor.ui.window, &self.capture)?;
+                eprintln!(
+                    "PASS recent tabs, per-file wrapping, XML outline and safe JSON comparison"
+                );
+                return Ok(true);
+            }
+        }
+        self.review_step += 1;
+        Ok(false)
+    }
+
     pub(super) fn check_format_keys(&mut self, editor: &mut Editor) -> Result<bool, String> {
         if editor.tool_running {
             return Ok(false);

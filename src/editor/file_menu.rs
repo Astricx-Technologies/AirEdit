@@ -218,6 +218,13 @@ impl Editor {
             return;
         }
         match intent {
+            FileIntent::FindInLog => {
+                let id = target.id;
+                self.activate(index);
+                if self.document().id == id {
+                    self.show_find(false);
+                }
+            }
             FileIntent::Table => {
                 let id = target.id;
                 self.activate(index);
@@ -328,6 +335,74 @@ fn ordinary_windows_path(path: &str) -> Option<String> {
         }
     }
     Some(ordinary)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn quick_look(path: &Path) -> std::io::Result<()> {
+    crate::large::verify_viewer(path)?;
+    let mut child = std::process::Command::new("/usr/bin/qlmanage")
+        .arg("-p")
+        .arg(path)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+pub(super) fn external_viewer(path: &Path) -> std::io::Result<()> {
+    crate::large::verify_viewer(path)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "shell32")]
+        unsafe extern "system" {
+            fn ShellExecuteW(
+                hwnd: *mut std::ffi::c_void,
+                operation: *const u16,
+                file: *const u16,
+                params: *const u16,
+                dir: *const u16,
+                show: i32,
+            ) -> isize;
+        }
+        let regular = path.to_str().and_then(ordinary_windows_path);
+        let path = regular.as_deref().map(Path::new).unwrap_or(path);
+        let file: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+        let operation: Vec<_> = "open".encode_utf16().chain([0]).collect();
+        let null = std::ptr::null();
+        // Both strings are terminated and live for the synchronous call.
+        if unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                operation.as_ptr(),
+                file.as_ptr(),
+                null,
+                null,
+                1,
+            )
+        } <= 32
+        {
+            return Err(std::io::Error::other(
+                "No associated app could open this file.",
+            ));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let program = if cfg!(target_os = "macos") {
+            "/usr/bin/open"
+        } else {
+            "xdg-open"
+        };
+        let mut child = std::process::Command::new(program).arg(path).spawn()?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+    Ok(())
 }
 
 pub(super) fn reveal(path: &Path) -> std::io::Result<()> {

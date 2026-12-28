@@ -13,7 +13,7 @@ pub struct SettingsState {
     pub reveal: Rc<Cell<Option<Setting>>>,
     pub region: Rc<Cell<(i32, i32, i32, i32)>>,
     pub offset: Rc<std::cell::Cell<i32>>,
-    pub editing: Rc<std::cell::Cell<[bool; 5]>>,
+    pub editing: Rc<std::cell::Cell<[bool; 7]>>,
     pub theme: Rc<std::cell::Cell<Theme>>,
     pub font: Rc<RefCell<String>>,
     pub size: Rc<std::cell::Cell<i32>>,
@@ -191,6 +191,8 @@ const OPTIONS: [&[OptionRow]; NAV.len() - 1] = [
             Action::TogglePairing,
             Control::Pairing,
         ),
+        ("Highlight matches", Action::ToggleMatches, Control::Search),
+        ("Smart paste", Action::TogglePasteHints, Control::Clipboard),
         ("Indentation guides", Action::ToggleGuides, Control::Guides),
         (
             "Visible whitespace",
@@ -319,6 +321,27 @@ pub(super) fn create(
     let mut paper = Frame::new(0, 0, 0, 0, None);
     let bounds = Rc::new(std::cell::Cell::new((0, 0, 0, 0)));
     let hit = bounds.clone();
+    // A single native alpha tile over a freshly painted client. On partial
+    // widget updates the pixels behind the sheet are already tinted.
+    let backdrop = colors.clone();
+    let mut tint =
+        fltk::image::RgbImage::new(&[22, 38, 63, 43], 1, 1, fltk::enums::ColorDepth::Rgba8).ok();
+    shade.draw(move |f| {
+        if backdrop.get().theme == Theme::HighContrast
+            || !f
+                .window()
+                .is_some_and(|w| w.damage_type().contains(fltk::enums::Damage::All))
+            || !d::can_do_alpha_blending()
+        {
+            return;
+        }
+        if let Some(image) = &mut tint {
+            if (image.w(), image.h()) != (f.w(), f.h()) {
+                image.scale(f.w(), f.h(), false, true);
+            }
+            image.draw(f.x(), f.y(), f.w(), f.h());
+        }
+    });
     shade.super_handle_first(false);
     shade.handle(move |_, event| {
         use fltk::enums::Event;
@@ -695,14 +718,14 @@ pub(super) fn create(
         )));
         toggle.draw(move |toggle| {
             let p = palette.get();
-            let (x, y) = (toggle.x() + 2, toggle.y() + 5);
+            let (x, y) = (toggle.x() + 2, toggle.y() + 3);
             crate::motion::Hover::retarget(&animated, toggle, checked.get());
             let focused = appearance::focused(toggle);
             d::set_draw_color(if focused { p.accent } else { p.paper });
-            appearance::fill_rounded(x - 2, y - 2, 38, 22, 11);
+            appearance::fill_rounded(x - 2, y - 2, 43, 26, 13);
             d::set_draw_color(p.paper);
-            appearance::fill_rounded(x - 1, y - 1, 36, 20, 10);
-            appearance::draw_switch(x, y, animated.get().value(), p);
+            appearance::fill_rounded(x - 1, y - 1, 41, 24, 12);
+            appearance::settings_switch(x, y, animated.get().value(), p);
         });
         toggle
     })
@@ -774,11 +797,11 @@ pub(super) fn create(
                         d::set_draw_color(if hover { p.chrome } else { p.paper });
                         appearance::fill_rounded(x, y, w, h, 7);
                         d::set_draw_color(p.line);
-                        d::draw_line(x + 12, y + h - 1, x + w - 12, y + h - 1);
+                        d::draw_line(x + 40, y + h - 1, x + w - 12, y + h - 1);
                         option_icon(
                             icon,
                             x + 21,
-                            if section == 0 { y + 17 } else { y + h / 2 },
+                            y + h / 2,
                             p,
                             false,
                         );
@@ -787,6 +810,8 @@ pub(super) fn create(
                                 "Keep long lines within the editor width.",
                                 "Carry indentation to the next line.",
                                 "Insert the closing character as you type.",
+                                "Mark matching words when you double-click.",
+                                "Offer a local preview after a structured paste.",
                                 "Show vertical lines between indentation levels.",
                                 "Mark spaces and tabs in the editor.",
                             ][row];
@@ -806,7 +831,7 @@ pub(super) fn create(
                             );
                             let enabled = editing.get()[row];
                             crate::motion::Hover::retarget(&animation, b, enabled);
-                            appearance::draw_switch(x + w - 50, y + (h - 20) / 2, animation.get().value(), p);
+                            appearance::settings_switch(x + w - 52, y + (h - 22) / 2, animation.get().value(), p);
                         } else if let Some((checked, description)) = &switch {
                             text(
                                 name,
@@ -823,7 +848,7 @@ pub(super) fn create(
                                 p.muted,
                             );
                             crate::motion::Hover::retarget(&animation, b, checked.get());
-                            appearance::draw_switch(x + w - 50, y + (h - 20) / 2, animation.get().value(), p);
+                            appearance::settings_switch(x + w - 52, y + (h - 22) / 2, animation.get().value(), p);
                         } else {
                             // The global binding runs capture. A remap of the
                             // selector command opens this picker and is listed below.
@@ -910,6 +935,9 @@ pub(super) fn create(
     let mut shortcuts = shortcut_reference(colors, state.key_rows.clone());
     shortcuts.hide();
     viewport.end();
+    // Slide the selection behind the labels, independently of keyboard focus.
+    let marker = Rc::new(std::cell::Cell::new(0_f32));
+    let generation = Rc::new(std::cell::Cell::new(0_u64));
     let mut navigation: Vec<_> = NAV
         .into_iter()
         .enumerate()
@@ -917,13 +945,23 @@ pub(super) fn create(
             let mut button = button(title, None, ButtonLook::Quiet, colors);
             let selected = selection.clone();
             let palette = colors.clone();
+            let track = marker.clone();
             button.draw(move |button| {
                 let p = palette.get();
                 let (x, y, w, h) = (button.x(), button.y(), button.w(), button.h());
                 let current = selected.get() == index;
-                if current || appearance::hovered(button) {
+                d::set_draw_color(p.chrome);
+                d::draw_rectf(x, y, w, h);
+                if !current && appearance::hovered(button) {
+                    d::set_draw_color(Color::color_average(p.focus, p.chrome, 0.55));
+                    appearance::fill_rounded(x, y, w, h, 7);
+                }
+                let delta = ((track.get() - index as f32) * (h + 4) as f32).round() as i32;
+                if delta.abs() < h {
+                    d::push_clip(x, y, w, h);
                     d::set_draw_color(p.focus);
-                    appearance::fill_rounded(x, y, w, h, 5);
+                    appearance::fill_rounded(x, y + delta, w, h, 7);
+                    d::pop_clip();
                 }
                 if appearance::focused(button) {
                     d::set_draw_color(p.accent);
@@ -948,6 +986,9 @@ pub(super) fn create(
             let mut heading = section_title.clone();
             let mut reference = shortcuts.clone();
             let mut scroll = viewport.clone();
+            let revision = generation.clone();
+            let highlight = marker.clone();
+            let nav = nav_surface.clone();
             button.set_callback(move |_| {
                 scroll.scroll_to(0, 0);
                 let changed = picked.replace(index) != index;
@@ -961,7 +1002,18 @@ pub(super) fn create(
                 } else {
                     heading.show();
                 }
+                if changed {
+                    revision.set(revision.get().wrapping_add(1));
+                }
+                if crate::motion::reduced() {
+                    highlight.set(index as f32);
+                }
                 if changed && !crate::motion::reduced() {
+                    let token = revision.get();
+                    let revision = revision.clone();
+                    let highlight = highlight.clone();
+                    let initial = highlight.get();
+                    let nav = nav.clone();
                     let mut view = scroll.clone();
                     let began = std::time::Instant::now();
                     let mut page = if index == 0 {
@@ -975,21 +1027,31 @@ pub(super) fn create(
                         if page.was_deleted() || view.was_deleted() {
                             return;
                         }
+                        if token != revision.get() {
+                            if target.get() != index {
+                                page.set_pos(view.x() - view.xposition(), page.y());
+                            }
+                            return;
+                        }
                         if target.get() != index
                             || origin != view.x()
                             || view.xposition() != 0
                             || crate::motion::reduced()
                         {
+                            highlight.set(index as f32);
+                            appearance::redraw_region(&nav, 0);
                             page.set_pos(view.x() - view.xposition(), page.y());
                             return;
                         }
-                        let fraction = (began.elapsed().as_secs_f32() / 0.145).min(1.);
-                        let offset = (9. * (1. - fraction).powi(3)).round() as i32;
+                        let fraction = crate::motion::spring(began.elapsed().as_secs_f32() / 0.19);
+                        highlight.set(initial + (index as f32 - initial) * fraction);
+                        appearance::redraw_region(&nav, 0);
+                        let offset = (10. * (1. - fraction)).round() as i32;
                         if page.x() != origin + offset {
                             page.set_pos(origin + offset, page.y());
                             view.redraw();
                         }
-                        if offset != 0 {
+                        if fraction < 1. {
                             app::repeat_timeout3(crate::motion::FRAME, timer)
                         }
                     });
@@ -1137,10 +1199,10 @@ pub(super) fn create(
             dismiss.resize(x + w - 39, y + 8, 28, 28);
             let y = y + 12;
             let h = h - 19;
-            let width = if w > 790 { 192 } else { 176 };
+            let width = if w > 730 { 197 } else { 176 };
             nav_surface.resize(x + 1, y + 32, width - 1, h - 26);
             for (index, item) in navigation.iter_mut().enumerate() {
-                item.resize(x + 6, y + 44 + index as i32 * 35, width - 12, 31);
+                item.resize(x + 9, y + 44 + index as i32 * 37, width - 18, 33);
             }
             let p = colors.get();
             viewport.set_color(p.paper);
@@ -1201,7 +1263,7 @@ pub(super) fn create(
             }
             reset.resize(control_x + 129, start_y + offsets[4], 54, 28);
             for (toggle, offset) in toggles.iter_mut().zip(&offsets[6..9]) {
-                toggle.resize(right - 40, start_y + offset, 42, 27);
+                toggle.resize(right - 44, start_y + offset, 44, 28);
             }
             more.resize(control_x, start_y + offsets[9], 155, 28);
             section_title.resize(left + 29, start_y + 1, w - width - 60, 32);

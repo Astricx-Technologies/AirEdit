@@ -91,6 +91,38 @@ impl PreparedComparison {
         })
     }
 
+    fn history_line(&self, index: usize, row: usize) -> Result<Replacement, &'static str> {
+        const ERR: &str =
+            "Select a changed pair of lines, or use the arrow for the whole difference.";
+        let pair = self.alignment.hunks.get(index).ok_or(ERR)?;
+        if pair.iter().any(|r| row >= r.len()) {
+            return Err(ERR);
+        }
+        let range = |side: usize| {
+            let n = pair[side].start + row;
+            let idx = self.offsets(side);
+            let start = idx.at(n) as usize;
+            let mut end = idx.at(n + 1) as usize;
+            let source = [&self.source.before, &self.source.after][side];
+            // Preserve the target's line break, including EOF without LF.
+            if end > start && (end < source.len() || source.tail() == Some(b'\n')) {
+                end -= 1;
+            }
+            start..end
+        };
+        let (span, target) = (range(0), range(1));
+        check_size(
+            self.source.after.len() - target.len() + span.len(),
+            self.offsets(1).len() - 1,
+            false,
+        )?;
+        Ok(Replacement {
+            target: target.start as i32..target.end as i32,
+            source: self.source.before.clone(),
+            span,
+        })
+    }
+
     fn replacement(&self, index: usize, side: usize) -> Result<Replacement, &'static str> {
         const MISSING: &str = "Select a difference to copy.";
         let sources = [&self.source.before, &self.source.after];
@@ -172,6 +204,12 @@ impl CompareView {
             return data.json_replacement(side, self.model.json_ranges(token)?);
         }
         let index = self.model.cursor.get().ok_or("No change selected.")?;
+        if let Some(TransferPart::HistoryLine(row)) = mark {
+            if self.timeline.is_none() || side != 1 || data.source.keyed.is_some() {
+                return Err("Choose a line in Local History.");
+            }
+            return data.history_line(index, row);
+        }
         if let Some(TransferPart::Text(part)) = mark {
             return data.marked_replacement(index, side, part, &self.model.words);
         }
@@ -183,6 +221,19 @@ impl CompareView {
 mod tests {
     use super::*;
 
+    #[test]
+    fn restore_one_history_row_inside_a_larger_hunk() {
+        let data =
+            super::super::dense_tests::fixture("Jaipur\n187\n".into(), "Delhi\n224".into(), false);
+        let plan = data.history_line(0, 1).unwrap();
+        let mut live = "Delhi\n224".to_owned();
+        live.replace_range(
+            plan.target.start as usize..plan.target.end as usize,
+            plan.prepare().unwrap().to_str().unwrap(),
+        );
+        assert_eq!(live, "Delhi\n187");
+        assert!(data.history_line(0, 2).is_err());
+    }
     #[test]
     fn replacements_in_repeated_records_do_not_steal_neighboring_rows() {
         let mut a = "ordinary\n".repeat(132_000);

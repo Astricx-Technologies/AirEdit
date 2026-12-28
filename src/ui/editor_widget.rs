@@ -209,13 +209,21 @@ pub(super) fn editor_widget(
             let Some(context) = popup::code_context(widget, event) else {
                 return false;
             };
+            let items = if !viewing.get() && Buffer::attached_selection(widget).is_some() {
+                vec![
+                    popup::Item::command("Data Lens · Preview Selection…", Control::Search)
+                        .with_shortcut(Action::DataLens.hint(profile.get())),
+                ]
+            } else {
+                Vec::new()
+            };
             popup::code_menu(
                 widget,
                 context,
                 &menu_colors,
                 viewing.get(),
-                Vec::new(),
-                |_| {},
+                items,
+                move |_| sender.send(Message::Do(Action::DataLens)),
                 before_edit.clone(),
             );
             return true;
@@ -405,6 +413,11 @@ pub(super) fn editor_widget(
             if !editing_cursors.borrow().is_empty() {
                 sender.send(Message::MultiClear(Origin::new(widget, right)));
             }
+            if app::event_clicks() && !app::is_event_shift() && !primary {
+                // FLTK selects the word after this callback. Let it finish
+                // before reading the actual selection on the message loop.
+                sender.send(Message::HighlightWord(Origin::new(widget, right)));
+            }
         }
         if let Some((origin, start)) = column_start {
             if event == Event::Drag {
@@ -504,6 +517,17 @@ pub(super) fn editor_widget(
                 sender.send(Message::MultiEdit(Buffer::attachment(widget), edit));
                 return true;
             }
+        }
+        // Observe only offsets. FLTK still performs the original paste and
+        // owns normalization, IME integration and undo.
+        if event == Event::Paste
+            && (1..=crate::tools::MAX_BYTES as i32).contains(&app::event_length())
+            && !key_folds.borrow().collapsed()
+            && editing_cursors.borrow().is_empty()
+        {
+            let start = Buffer::attached_selection(widget)
+                .map_or_else(|| widget.insert_position(), |r| r.start);
+            sender.send(Message::Pasted(Origin::new(widget, right), start));
         }
         if typing_key && crate::buffer::Buffer::handle_cluster_key(widget, false) {
             return true;

@@ -381,7 +381,7 @@ with tempfile.TemporaryDirectory(prefix="airedit-capture-") as temp:
                     # Exclude the changing title, the scroll rails and the status line.
                     # The price changed off screen. No visible output should flicker.
                     scale = captured.width / 1180
-                    paper = (252, 252, 253) if theme == "white" else (16, 19, 25)
+                    paper = (255, 255, 255) if theme == "white" else (16, 19, 25)
                     area = tuple(round(v * scale) for v in (595, 112, 1173, 672))
                     baseline = None
                     for stage in ("before", "pending", "after", "repaired", "large"):
@@ -406,7 +406,7 @@ with tempfile.TemporaryDirectory(prefix="airedit-capture-") as temp:
                     # The input overflows. The formatted pane fits. Check both
                     # gutters, both rail corners and the inactive output rail.
                     scale = captured.width / 1180
-                    paper = (252, 252, 253) if theme == "white" else (16, 19, 25)
+                    paper = (255, 255, 255) if theme == "white" else (16, 19, 25)
                     for x in (13, 581, 605, 760, 1169):
                         pixel = captured.getpixel((round(x * scale), round(677 * scale)))
                         if pixel[:3] != paper:
@@ -420,7 +420,7 @@ with tempfile.TemporaryDirectory(prefix="airedit-capture-") as temp:
                     # Verify the matched Japanese text or numeric ID in each
                     # visible result. Never color the source or action label.
                     scale = captured.width / 1180
-                    gold = (246, 233, 187) if theme == "white" else (84, 68, 34)
+                    gold = (255, 237, 170) if theme == "white" else (84, 68, 34)
                     def highlights(x, right, row):
                         box = (x, 128 + row * 32, right, 157 + row * 32)
                         crop = captured.crop(tuple(round(v * scale) for v in box)).convert("RGB")

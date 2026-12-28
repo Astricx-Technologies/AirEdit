@@ -26,7 +26,7 @@ impl Editor {
             }
             self.note_failures.insert(self.documents[index].id);
         }
-        if self.storage.is_none() {
+        if self.recovery_store().is_none() {
             self.finish_quit(false);
             return;
         }
@@ -89,11 +89,11 @@ impl Editor {
         // Ask only after the checkpoint succeeded and any unrecoverable
         // tabs have had their normal Save / Discard / Cancel decision.
         if checkpoint
-            && self.preferences.ask_before_quit.get()
+            && (self.preferences.ask_before_quit.get() || self.secondary_store.is_some())
             && self.documents.iter().any(|doc| self.is_tab_dirty(doc) && self.in_session(doc))
             && !self.ui.confirm_change(
                 "Quit with unsaved changes?",
-                "AirEdit will reopen your edits as local drafts. Your files on disk will stay unchanged. Cancel to save them first.",
+                if self.secondary_store.is_some() {"Use File → Recover Closed Window to reopen these drafts. Files on disk stay unchanged."}else{"AirEdit will reopen your edits as local drafts. Your files on disk will stay unchanged. Cancel to save them first."},
                 "Keep Drafts and Quit",
                 false,
             )

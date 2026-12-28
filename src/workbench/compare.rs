@@ -10,6 +10,7 @@ mod aligned;
 mod columns;
 #[cfg(test)]
 mod dense_tests;
+mod history;
 mod hunks;
 mod inline;
 mod json;
@@ -19,6 +20,7 @@ mod rows;
 mod source;
 mod stream;
 use stream::align_stream;
+mod overview;
 mod swap;
 mod toolbar;
 mod transfer;
@@ -76,6 +78,7 @@ pub struct PreparedComparison {
     alignment: Alignment,
     by_line: [rows::Records; 2],
     records: Result<Vec<keyed::Change>, String>,
+    overview: overview::Map,
     longest_line: usize,
     styles: [String; 2],
 }
@@ -212,6 +215,42 @@ impl PreparedComparison {
     }
 }
 
+// Preserve all eight foreground syntax classes. The first shaded bank
+// is shared with the editor. The extra bank exists only in Compare.
+const CHANGED: u8 = 8;
+const UNPAIRED: u8 = 23;
+
+fn mark_styles(bytes: &mut [u8], unpaired: bool) {
+    let tint = if unpaired { UNPAIRED } else { CHANGED };
+    for byte in bytes {
+        // A live selection overlay or overlapping visible record can
+        // already have a non-syntax style. Never double-offset it.
+        if (b'A'..=b'H').contains(byte) {
+            *byte += tint;
+        }
+    }
+}
+
+impl PreparedComparison {
+    fn anchor_only(&self, index: usize, side: usize) -> bool {
+        self.source.keyed.is_some()
+            && self
+                .records
+                .as_ref()
+                .is_ok_and(|rows| rows[index].absent(side))
+    }
+
+    fn unpaired(&self, index: usize, block: &[Range<usize>; 2], offset: usize) -> bool {
+        if self.source.keyed.is_some() {
+            return self
+                .records
+                .as_ref()
+                .is_ok_and(|records| records[index].one_sided());
+        }
+        block.iter().any(|rows| offset >= rows.len())
+    }
+}
+
 impl Comparison {
     pub fn prepare_checked(mut self) -> Result<PreparedComparison, String> {
         if self.keyed.is_some() {
@@ -253,19 +292,17 @@ impl Comparison {
             };
             if self.keyed.is_some() {
                 for change in records.iter().flatten() {
-                    for byte in &mut styles[change.spans[i].clone()] {
-                        *byte += 8;
-                    }
+                    mark_styles(&mut styles[change.spans[i].clone()], change.one_sided());
                 }
             } else {
                 for hunk in alignment.hunks.iter() {
                     let lines = &hunk[i];
                     let bounds = &offsets[i];
-                    for style in
-                        &mut styles[bounds.at(lines.start) as usize..bounds.at(lines.end) as usize]
-                    {
-                        *style += 8;
-                    }
+                    let middle = lines.start + lines.len().min(hunk[1 - i].len());
+                    let [start, mid, end] =
+                        [lines.start, middle, lines.end].map(|n| bounds.at(n) as usize);
+                    mark_styles(&mut styles[start..mid], false);
+                    mark_styles(&mut styles[mid..end], true);
                 }
             }
             String::from_utf8(styles).expect("ASCII styles")
@@ -278,7 +315,13 @@ impl Comparison {
         });
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT_COMPARISON: AtomicU64 = AtomicU64::new(1);
+        let overview = overview::Map::build(
+            &alignment,
+            offsets.map(|x| x.len().saturating_sub(1)),
+            records.as_deref().unwrap_or_default(),
+        );
         Ok(PreparedComparison {
+            overview,
             generation: NEXT_COMPARISON.fetch_add(1, Ordering::Relaxed),
             by_line,
             styles,
@@ -297,9 +340,14 @@ struct Alignment {
     rows: usize,
     added: usize,
     removed: usize,
+    paired: usize,
 }
 
 impl Alignment {
+    fn unpaired(&self) -> usize {
+        self.added + self.removed - 2 * self.paired
+    }
+
     // A unified change occupies both its removed and added rows. Blank
     // context belongs to neither one, so clicks there clear the selection.
     fn unified_hit(&self, row: usize) -> Option<usize> {
@@ -356,6 +404,7 @@ fn align(sources: [&Source; 2], ignore: bool, offsets: &[&source::Index; 2]) -> 
             return;
         }
         let unified = old.start + result.added;
+        result.paired += old.len().min(new.len());
         result.added += new.len();
         result.removed += old.len();
         result.hunks.push([old, new], unified);
@@ -445,7 +494,11 @@ fn update_change_controls(
         previous.deactivate();
         next.deactivate();
     } else {
-        count.set_label(&format!("−{}     +{}", alignment.removed, alignment.added));
+        count.set_label(&format!(
+            "{} changed pairs, {} one-sided lines",
+            alignment.paired,
+            alignment.unpaired()
+        ));
         previous.activate();
         next.activate();
     }
@@ -476,8 +529,14 @@ fn diff_count_badges(frame: &Frame, alignment: &Alignment, p: crate::appearance:
     }
     let mut x = frame.x();
     let y = frame.y() + (frame.h() - 22) / 2;
-    for (side, (label, width)) in toolbar::badges(alignment).into_iter().enumerate() {
-        let (color, surface) = change_colors(p, side == 1);
+    let full = toolbar::full_badges(alignment);
+    let labels = if full[0].1 + full[1].1 + 6 <= frame.w() {
+        full
+    } else {
+        toolbar::badges(alignment)
+    };
+    for (kind, (label, width)) in labels.into_iter().enumerate() {
+        let (color, surface) = change_colors(p, kind == 1);
         d::set_draw_color(surface);
         appearance::fill_rounded(x, y, width, 22, 5);
         d::set_draw_color(color);
@@ -486,14 +545,14 @@ fn diff_count_badges(frame: &Frame, alignment: &Alignment, p: crate::appearance:
     }
 }
 
-// Use the same tint for badges, both editable comparison paths, the
-// unified view and Git. Mixing a dark label into white gives a grey wash.
+// In Compare, green is one-sided and red is a changed pair. Git selects
+// the same palette by patch direction instead.
 pub(super) fn change_colors(p: crate::appearance::Palette, added: bool) -> (Color, Color) {
     let ink = if added { addition_color(p) } else { p.removed };
-    let surface = if p.paper == Color::from_hex(0xfcfcfd)
+    let surface = if p.paper == Color::from_hex(0xffffff)
         && (added || p.removed == Color::from_hex(0xa13945))
     {
-        Color::from_hex(if added { 0xe0fae3 } else { 0xffe6e9 })
+        Color::from_hex(if added { 0xdef8ee } else { 0xffe9ed })
     } else {
         Color::color_average(p.paper, ink, 0.86)
     };
@@ -604,7 +663,9 @@ struct Model {
     side: Rc<Cell<usize>>,
     carets: Rc<Cell<[i32; 2]>>,
     scroll: Rc<Cell<[i32; 2]>>,
+    columns: Rc<Cell<Option<[i32; 2]>>>,
     insets: Rc<Cell<[i32; 2]>>,
+    confirmation: Rc<Cell<Option<overview::Confirmation>>>,
     transfer: Frame,
     position: Frame,
     detail: Frame,
@@ -701,6 +762,7 @@ impl Model {
                 self.sender
                     .send(self.copy_request(usize::from(command == CopyRight)));
             }
+            Rescan => self.sender.send(Message::Rescan(self.page)),
             Swap => self.sender.send(Message::SwapSides(self.page)),
             IgnoreWhitespace => {
                 if self.whitespace.visible_r() {
@@ -750,7 +812,7 @@ impl Model {
                 TransferPart::JsonValue(_) => {
                     ["Copy JSON Value to Left", "Copy JSON Value to Right"]
                 }
-                TransferPart::Text(_) => [
+                TransferPart::HistoryLine(_) | TransferPart::Text(_) => [
                     "Copy Underlined Text to Left",
                     "Copy Underlined Text to Right",
                 ],
@@ -874,6 +936,7 @@ impl Model {
                 }
             }
             self.scroll.set(tops);
+            self.columns.set(None);
             self.insets.set([0, 0]);
         }
         self.transfer.redraw();
@@ -905,6 +968,7 @@ impl Model {
 }
 
 pub struct CompareView {
+    timeline: Option<history::Timeline>,
     model: Model,
     swap: Option<swap::Position>,
     first_layout: bool,
@@ -928,6 +992,7 @@ pub struct CompareView {
     observed: [u64; 2],
     timer: bool,
     pub pending: bool,
+    pub(crate) rescanning: bool,
     copied_value: Cell<Option<([u64; 2], usize, i32)>>,
     search_hit: Rc<Cell<Option<(usize, usize, usize)>>>,
 }
@@ -940,7 +1005,7 @@ impl CompareView {
                 !self.unified() && !self.panes[usize::from(command == CopyRight)].readonly.get()
             }
             IgnoreWhitespace => self.mode.value() < 2,
-            Previous | Next | Swap => true,
+            Previous | Next | Swap | Rescan => true,
         }
     }
 
@@ -958,13 +1023,18 @@ impl CompareView {
             (&mut self.toolbar.previous, Previous),
             (&mut self.toolbar.next, Next),
             (&mut self.toolbar.swap, Swap),
+            (&mut self.toolbar.rescan, Rescan),
             (&mut self.toolbar.whitespace, IgnoreWhitespace),
         ] {
             button.set_tooltip(
                 &Action::Compare(command).tooltip(&button.label(), crate::session::Profile::Native),
             );
         }
-        ui::name_action_button(&mut self.toolbar.close, "Close comparison", Action::Close);
+        if self.toolbar.history.get() {
+            ui::name_action_button(&mut self.toolbar.close, "Done", Action::Close);
+        } else {
+            ui::name_action_button(&mut self.toolbar.close, "Close comparison", Action::Close);
+        }
         for (side, button) in self.saves.iter_mut().enumerate() {
             ui::name_action_button(
                 button,
@@ -1219,6 +1289,9 @@ impl CompareView {
             }
         }
         let previous = self.model.carets.replace(positions);
+        if self.timeline.is_some() {
+            self.refresh_history_hint();
+        }
         let actionable = current && !self.model.data.borrow().alignment.hunks.is_empty();
         if self.transfer.active() != actionable {
             if actionable {
@@ -1240,7 +1313,11 @@ impl CompareView {
             self.observed = rev;
             self.model.position.set_label("Updating…");
         }
-        if !self.timer && !self.pending && !current && self.rejected != Some(rev) {
+        if !self.timer
+            && !self.pending
+            && (!current || self.rescanning)
+            && self.rejected != Some(rev)
+        {
             self.timer = true;
             let delay = if self.panes.iter().any(|p| p.buffer.len() > 1024 * 1024) {
                 0.25
@@ -1252,6 +1329,9 @@ impl CompareView {
         if current && self.model.grid.body.visible() {
             self.model.follow_unified(false);
             return edited;
+        }
+        if self.model.editors[0].visible() {
+            self.model.sync_columns();
         }
         if self.model.editors[0].visible() && current {
             let active = self.selected.get();
@@ -1380,8 +1460,21 @@ impl CompareView {
     pub(crate) fn over_limit(&self) -> bool {
         self.rejected == Some(self.current())
     }
+    pub(crate) fn scan_result(&self) -> String {
+        let data = self.model.data.borrow();
+        if let Err(error) = &data.records {
+            return error.clone();
+        }
+        let count = data.alignment.hunks.len();
+        match count {
+            0 => "Rescan complete · No differences with the current rules".into(),
+            1 => "Rescan complete · 1 difference".into(),
+            n => format!("Rescan complete · {n} differences"),
+        }
+    }
     pub fn failed(&mut self, revisions: [u64; 2]) {
         self.pending = false;
+        self.rescanning = false;
         if revisions == self.current() {
             self.rejected = Some(revisions);
             self.model.position.set_label("Over limit");
@@ -1389,13 +1482,16 @@ impl CompareView {
     }
     pub fn snapshot(&mut self, id: u64) -> Option<Comparison> {
         self.timer = false;
-        if self.pending || self.is_current() || self.rejected == Some(self.current()) {
+        if self.pending
+            || (!self.rescanning && (self.is_current() || self.rejected == Some(self.current())))
+        {
             return None;
         }
         // Defer expensive snapshots until a pause in large-document typing.
-        if self
-            .last_edit
-            .is_some_and(|t| t.elapsed().as_millis() < 230)
+        if !self.rescanning
+            && self
+                .last_edit
+                .is_some_and(|t| t.elapsed().as_millis() < 230)
             && self
                 .panes
                 .iter()
@@ -1412,6 +1508,7 @@ impl CompareView {
             return None;
         }
         self.pending = true;
+        self.rejected = None;
         let mut source = self.source().clone();
         source.page = Some(id);
         let revisions = self.current();
@@ -1435,6 +1532,7 @@ impl CompareView {
         {
             return;
         }
+        self.rescanning = false;
         let side = self.selected.get();
         let moved = self.source().revisions[side] != data.source.revisions[side];
         // An edit can introduce a new difference anywhere in the document.
@@ -1592,6 +1690,7 @@ impl CompareView {
             (&self.toolbar.next, Next),
             (&self.toolbar.previous, Previous),
             (&self.toolbar.swap, Swap),
+            (&self.toolbar.rescan, Rescan),
             (&self.toolbar.whitespace, IgnoreWhitespace),
         ] {
             let hint = command.hint();
@@ -2031,7 +2130,7 @@ impl CompareView {
         self.model.select(Some(3), true);
         let bar = &mut self.toolbar;
         let (x, y, w, h) = (bar.bar.x(), bar.bar.y(), bar.bar.w(), bar.bar.h());
-        for width in [1180, 790, 596, 450, w] {
+        for width in [1440, 1180, 930, 790, 596, 450, w] {
             bar.bar.resize(x, y, width, h);
             bar.place(&self.model.data.borrow());
             let left_end = if bar.whitespace.visible() {
@@ -2044,10 +2143,12 @@ impl CompareView {
                     "Ignore whitespace caption missing at width {width}"
                 ));
             }
-            if left_end > bar.swap.x()
+            if left_end > bar.rescan.x()
+                || bar.rescan.x() + bar.rescan.w() > bar.swap.x()
                 || bar.swap.x() + bar.swap.w() >= bar.close.x()
                 || bar.close.x() + bar.close.w() > x + width
-                || (width == 1180 && bar.close.w() <= 32)
+                || (width == 1440 && bar.close.w() <= 32)
+                || (width >= 1180 && bar.rescan.w() <= 32)
                 || (width == 450 && bar.close.w() > 32)
                 || bar.total.visible() && bar.total.x() + bar.total.w() >= bar.previous.x()
                 || bar.previous.x() + bar.previous.w() > bar.position.x()
@@ -2302,8 +2403,22 @@ fn decorate(
     let theme = colors.clone();
     let mut click = model.clone();
     let mut wheel = crate::motion::Wheel::default();
+    let mut peer_wheel = crate::motion::Wheel::default();
     editor.handle(move |editor, event| {
-        if wheel.handle(editor, event, click.spacing.get()) {
+        if event == Event::MouseWheel && (app::event_dx_value() != 0 || app::is_event_shift()) {
+            // A horizontal gesture over the short file can still pan its
+            // wider peer. Consume a precise trackpad delta only once.
+            let driver = click.horizontal_driver(side);
+            let pan = if driver == side {
+                &mut wheel
+            } else {
+                &mut peer_wheel
+            };
+            if pan.handle(&click.editors[driver], event, click.spacing.get()) {
+                click.follow_column(driver);
+                return true;
+            }
+        } else if wheel.handle(editor, event, click.spacing.get()) {
             return true;
         }
         if matches!(event, Event::Focus | Event::Push | Event::KeyDown) {
@@ -2457,6 +2572,7 @@ fn decorate(
     let spacing = model.spacing.clone();
     let target = pane.input.clone();
     let scroll = model.scroll.clone();
+    let confirmation = model.confirmation.clone();
     let mut first_paint = true;
     editor.draw(move |editor| {
         if !editor.has_buffer() {
@@ -2480,7 +2596,7 @@ fn decorate(
         let limit = first
             + ((editor.h().max(1) + crate::motion::offset(editor)) as usize)
                 .div_ceil(h.max(1) as usize);
-        let (color, paper) = change_colors(p, side == 1);
+        let shades = [change_colors(p, false), change_colors(p, true)];
         // Never use old offsets after an edit or a disk reload, including
         // during the debounce period before the worker starts.
         let current = target
@@ -2497,9 +2613,14 @@ fn decorate(
         #[cfg(indexed_binding)]
         if snapshot.styles[side].is_empty() {
             for i in visible() {
-                let range = &hunks.at(i)[side];
+                if snapshot.anchor_only(i, side) {
+                    continue;
+                }
+                let block = hunks.at(i);
+                let range = &block[side];
                 for line in range.start.max(first)..range.end.min(limit) {
-                    Buffer::shade_line(editor, line, paper);
+                    let missing = snapshot.unpaired(i, &block, line - range.start);
+                    Buffer::shade_line(editor, line, shades[usize::from(missing)].1);
                 }
             }
             if let Ok(input) = target.try_borrow() {
@@ -2508,12 +2629,24 @@ fn decorate(
                     let relative =
                         |line| (offset.at(line) as usize).saturating_sub(base).min(length);
                     for i in visible() {
-                        let range = &hunks.at(i)[side];
+                        if snapshot.anchor_only(i, side) {
+                            continue;
+                        }
+                        let block = hunks.at(i);
+                        let range = &block[side];
                         let start = relative(range.start);
                         let end = relative(range.end);
-                        for style in &mut styles[start..end] {
-                            *style += 8;
-                        }
+                        let mid = if snapshot.source.keyed.is_some() {
+                            if snapshot.unpaired(i, &block, 0) {
+                                start
+                            } else {
+                                end
+                            }
+                        } else {
+                            relative(range.start + range.len().min(block[1 - side].len()))
+                        };
+                        mark_styles(&mut styles[start..mid], false);
+                        mark_styles(&mut styles[mid..end], true);
                     }
                 });
             }
@@ -2533,8 +2666,12 @@ fn decorate(
         d::set_font(ui::EDITOR_FONT, 14);
         let baseline = (h + text_top + d::height()) / 2 - d::descent();
         for i in visible() {
-            let range = &hunks.at(i)[side];
+            let block = hunks.at(i);
+            let range = &block[side];
+            let anchor = range.is_empty() || snapshot.anchor_only(i, side);
             for line in range.start.max(first)..range.end.max(range.start + 1).min(limit) {
+                let missing = snapshot.unpaired(i, &block, line - range.start);
+                let (color, paper) = shades[usize::from(missing)];
                 let Some(top) = origin else {
                     break;
                 };
@@ -2542,7 +2679,7 @@ fn decorate(
                 if y + h <= editor.y() || y >= editor.y() + editor.h() {
                     continue;
                 }
-                if !range.is_empty() {
+                if !anchor {
                     d::set_draw_color(paper);
                     d::draw_rectf(editor.x(), y, gutter, h);
                 }
@@ -2552,8 +2689,10 @@ fn decorate(
                     color
                 });
                 d::draw_rectf(editor.x() + 2, y, 3, h);
-                let marker = if range.is_empty() {
+                let marker = if anchor {
                     "·"
+                } else if !missing {
+                    "≠"
                 } else if side == 0 {
                     "−"
                 } else {
@@ -2586,11 +2725,31 @@ fn decorate(
                             continue;
                         }
                         let (end, _) = editor.position_to_xy((base + mark.end) as i32);
-                        inline::underline(x, end, y + h, color, active.get() == Some(i));
+                        inline::underline(x, end, y + h, shades[0].0, active.get() == Some(i));
                     }
                 }
             }
             d::pop_clip();
+        }
+        if current && !hunks.is_empty() {
+            snapshot.overview.draw(
+                editor,
+                side,
+                content_height.min(
+                    (offset.len().saturating_sub(1) as i32)
+                        .saturating_mul(h)
+                        .saturating_add(h / 2),
+                ),
+                shades.map(|pair| pair.0),
+            );
+        }
+        if let Some((dest, at, began, revision)) = confirmation.get()
+            && dest == side
+            && target
+                .try_borrow()
+                .is_ok_and(|input| input.matches_revision(editor, revision))
+        {
+            overview::receipt(editor, at, began, h, p);
         }
         #[cfg(target_os = "macos")]
         crate::ui::composition::draw(editor, p, text_top);
@@ -2612,6 +2771,7 @@ impl Page {
         surface(&mut paper, colors);
         let mut bar = ui::panel(colors, false, false);
         let mut total = ui::label("");
+        total.set_tooltip("≠ Changed pairs · ± Lines present on only one side");
         let mut previous = button(
             "Previous change",
             Some(Control::Up),
@@ -2717,12 +2877,14 @@ impl Page {
             side: selection.clone(),
             carets: Rc::default(),
             scroll: Rc::new(Cell::new([1, 1])),
+            columns: Rc::default(),
             insets: Rc::default(),
             position: position.clone(),
             detail: detail.clone(),
             editors: panes.each_ref().map(|source| pane(source, size, colors)),
             // FLTK paints siblings in creation order. The arrow strip reads
             // the newly painted scroll offset and row positions of the panes.
+            confirmation: Rc::default(),
             transfer: Frame::new(0, 0, 0, 0, None),
             spacing: preferences.spacing.clone(),
             grid: grid.clone(),
@@ -2793,6 +2955,8 @@ impl Page {
             d::pop_clip();
         });
         combined.hide();
+        let mut rescan = button("Rescan", Some(Control::Reload), ButtonLook::Quiet, colors);
+        rescan.set_callback(move |_| sender.send(Message::Rescan(id)));
         let mut swap = button(
             "Swap sides",
             Some(Control::Compare),
@@ -2803,6 +2967,7 @@ impl Page {
         let styles = std::array::from_fn(|_| Rc::new(Buffer::new("", false)));
         let style_buffers = styles.clone();
         let mut toolbar = toolbar::Toolbar {
+            history: Rc::default(),
             bar: bar.clone(),
             total: total.clone(),
             dividers: std::array::from_fn(|_| toolbar::divider(colors)),
@@ -2812,10 +2977,12 @@ impl Page {
             previous: previous.clone(),
             next: next.clone(),
             swap,
+            rescan,
             close,
         };
         let swapping = model.data.borrow().source.page.is_some();
         let mut view = CompareView {
+            timeline: None,
             swap: None,
             first_layout: !swapping,
             styles,
@@ -2839,6 +3006,7 @@ impl Page {
             last_edit: None,
             timer: false,
             pending: false,
+            rescanning: false,
             copied_value: Cell::default(),
             search_hit: Rc::default(),
         };
@@ -3020,9 +3188,13 @@ impl Page {
                         has_styles[side].set(true);
                         let mut entries =
                             p.spaced_editor_styles(ui::EDITOR_FONT, editor.text_size(), spacing);
-                        let (_, bg) = change_colors(p, side == 1);
-                        for entry in entries.iter_mut().skip(8).take(8) {
-                            entry.bgcolor = bg;
+                        let (changed, missing) =
+                            (change_colors(p, false).1, change_colors(p, true).1);
+                        for idx in 0..8 {
+                            let mut extra = entries[CHANGED as usize + idx];
+                            entries[CHANGED as usize + idx].bgcolor = changed;
+                            extra.bgcolor = missing;
+                            entries.insert(UNPAIRED as usize + idx, extra);
                         }
                         style_buffers[side].attach_styles(editor, &entries);
                     }
@@ -3080,6 +3252,44 @@ fn hunk_edit(
 #[cfg(test)]
 mod comparison_tests {
     use super::{align, align_stream, hunk_edit};
+
+    #[test]
+    fn changed_pairs_and_one_sided_lines_follow_content_in_both_directions() {
+        for reverse in [false, true] {
+            let mut pair = ["one\nold\nend\n", "one\nnew\nextra\nend\n"];
+            if reverse {
+                pair.swap(0, 1);
+            }
+            let diff = super::Comparison {
+                revisions: [1, 1],
+                ids: [1, 2],
+                ignore: false,
+                page: None,
+                keyed: None,
+                original: "a.txt".into(),
+                modified: "b.txt".into(),
+                before: pair[0].to_owned().into(),
+                after: pair[1].to_owned().into(),
+            }
+            .prepare_checked()
+            .unwrap();
+            assert_eq!((diff.alignment.paired, diff.alignment.unpaired()), (1, 1));
+            let block = diff.alignment.hunks.at(0);
+            assert!(!diff.unpaired(0, &block, 0));
+            assert!(diff.unpaired(0, &block, 1));
+            for (text, colors) in pair.iter().zip(diff.styles) {
+                let expected = text.lines().flat_map(|line| {
+                    let offset = match line {
+                        "old" | "new" => super::CHANGED,
+                        "extra" => super::UNPAIRED,
+                        _ => 0,
+                    };
+                    std::iter::repeat_n(crate::syntax::NORMAL + offset, line.len() + 1)
+                });
+                assert!(colors.bytes().eq(expected));
+            }
+        }
+    }
 
     #[test]
     fn refreshing_reuses_plain_colors_without_carrying_old_changes_into_new_rows() {

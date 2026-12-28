@@ -1,5 +1,30 @@
 # AirEdit release notes
 
+## 1.0.4
+
+### What changed
+
+- **Compare** marks changed pairs in red and lines present on just one side in green. Scroll wide files together and choose **Rescan** to check both sides with your unsaved edits intact.
+- **Data Lens** previews a paste or selection beside the original. Try it with JSON, SQL, XML, spreadsheet rows or timestamps. Apply the conversion when you’re ready, or keep the original text.
+- **Editing** highlights other exact matches when you double-click a word. Pin and reorder toolbar actions, set wrapping per tab and use **Save All** to see which files still need attention.
+- **Find in Files** includes eligible unsaved edits, explains skipped files and lets you select individual matches for replacement. Local History can restore a single line or a block.
+- **Tables and logs** add pinned column headers, a separator preview and grouped error messages that take you back to the matching log lines.
+- **Previews** let you inspect images and SVG, read Markdown beside its source and open non-text files in the Hex Viewer.
+
+### Updating
+
+Choose **Check for Updates… → Download**. Save your work and quit AirEdit before installing. On macOS, drag AirEdit to Applications and replace the older copy.
+
+### Downloads
+
+| System | Choose a package | Installation guide |
+| --- | --- | --- |
+| macOS on Apple silicon | [DMG](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.4/AirEdit-macOS-arm64.dmg) | [macOS guide](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.4/AirEdit-macOS-Guide.pdf) |
+| Windows x64 | [Setup EXE](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.4/AirEdit-Windows-x64-Setup.exe) or [Portable ZIP](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.4/AirEdit-Windows-x64-Portable.zip) | [Windows guide](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.4/AirEdit-Windows-Guide.pdf) |
+| Linux x86-64 | [Debian package](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.4/AirEdit-Linux-amd64.deb) or [AppImage](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.4/AirEdit-Linux-x86_64.AppImage) | [Linux guide](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.4/AirEdit-Linux-Guide.pdf) |
+
+Compare your download against [SHA256SUMS.txt](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.4/SHA256SUMS.txt). Apple has not notarized this macOS build. The Windows packages are unsigned. Review the setup guide before opening your download.
+
 ## 1.0.3
 
 ### What changed

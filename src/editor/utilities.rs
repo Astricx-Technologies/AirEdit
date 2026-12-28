@@ -40,6 +40,81 @@ impl Editor {
         }
     }
 
+    pub(super) fn preview_svg(&mut self) {
+        let doc = self.document();
+        if doc.large.is_some()
+            || self.pages.contains_key(&doc.id)
+            || doc.buffer.len() as usize > crate::media::SVG_BYTES
+        {
+            self.ui.notice("Open SVG source up to 512 KiB to preview.");
+            return;
+        }
+        let range = 0..doc.buffer.len();
+        let source = doc.buffer.range(range.clone());
+        let name = format!("Preview · {}", doc.name);
+        self.start_tool(Target::Document(range), move || {
+            crate::media::svg(&source).map(|p| Output::Image(name, p))
+        });
+    }
+
+    pub(super) fn preview_image(&mut self, path: PathBuf) {
+        let name = format!(
+            "Preview · {}",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        );
+        self.start_tool(Target::Document(0..0), move || {
+            crate::media::load(&path).map(|p| Output::Image(name, p))
+        });
+    }
+
+    pub(super) fn inspect_configuration(&mut self, action: Action) {
+        let doc = self.document();
+        if doc.large.is_some()
+            || self.pages.contains_key(&doc.id)
+            || doc.buffer.len() as usize > tools::MAX_BYTES
+        {
+            self.ui.notice("Open a configuration document up to 2 MiB.");
+            return;
+        }
+        let lang = doc.language().to_owned();
+        let masked = action == Action::MaskConfig;
+        if !matches!(lang.as_str(), "TOML" | "YAML")
+            && !(masked
+                && matches!(
+                    lang.as_str(),
+                    "Environment" | "INI" | "Properties" | "Configuration"
+                ))
+        {
+            self.ui.notice(if masked {
+                "Select a configuration language to inspect keys."
+            } else {
+                "Choose YAML or TOML from the language menu first."
+            });
+            return;
+        }
+        let input = doc.buffer.text();
+        let range = 0..doc.buffer.len();
+        self.start_tool(Target::Document(range), move || {
+            Ok(tools::config::inspect(&input, &lang, masked))
+        });
+    }
+
+    pub(super) fn browse_xml(&mut self) {
+        let doc = self.document();
+        if self.pages.contains_key(&doc.id)
+            || doc.large.is_some()
+            || doc.buffer.len() as usize > tools::MAX_BYTES
+        {
+            self.ui
+                .notice("Open an XML document up to 2 MiB for the outline.");
+            return;
+        }
+        let source = doc.buffer.text();
+        self.start_tool(Target::Document(0..doc.buffer.len()), move || {
+            tools::xml_outline(&source)
+        });
+    }
+
     pub(super) fn format_code(&mut self, action: Action) {
         let doc = self.document();
         if self.pages.contains_key(&doc.id) || doc.large.is_some() || doc.read_only {
@@ -50,10 +125,38 @@ impl Editor {
         let Some(tool) =
             crate::languages::named(doc.language()).and_then(|l| l.formatter(&doc.name))
         else {
-            self.ui
-                .notice("Choose a JSON, XML or SQL document to use the built-in formatter.");
+            self.ui.notice(match doc.language() {
+                "TOML" | "YAML" => "Formatting is unavailable here. Choose Tools → Validate YAML or TOML.",
+                "PL/SQL" => "PL/SQL routines need a dedicated formatter. Use Format SQL only on a selected SQL statement.",
+                _ => "Choose a JSON, XML or SQL document to use the built-in formatter.",
+            });
             return;
         };
+        let tool = doc.sql_dialect.apply(tool);
+        if action == Action::PreviewFormat {
+            if doc.buffer.len() as usize > tools::MAX_BYTES {
+                self.ui.notice("Preview supports documents up to 2 MiB.");
+                return;
+            }
+            let mut source = doc.buffer.text();
+            let range = self
+                .selection()
+                .filter(|r| !r.is_empty())
+                .unwrap_or(0..doc.buffer.len());
+            self.start_tool(Target::Document(range.clone()), move || {
+                let range = range.start as usize..range.end as usize;
+                let Output::Replace(formatted) = tools::transform(tool, &source[range.clone()])?
+                else {
+                    return Err("This tool cannot preview formatting.".into());
+                };
+                if source[range.clone()] == formatted {
+                    return Ok(Output::Notice("No changes needed."));
+                }
+                source.replace_range(range, &formatted);
+                Ok(Output::Formatted(source))
+            });
+            return;
+        }
         let range = if action == Action::FormatSelection {
             let Some(range) = self.selection().filter(|range| !range.is_empty()) else {
                 self.ui.notice("Select the text you want to format.");
@@ -79,6 +182,16 @@ impl Editor {
             return;
         }
         let text = buffer.range(range.clone());
+        let tool = self.document().sql_dialect.apply(tool);
+        if tool == Tool::JsonValidate {
+            let doc = self.document();
+            let dialect = crate::languages::dialect(doc.language(), &doc.name).to_owned();
+            let line = buffer.line_and_column(range.start).0;
+            self.start_tool(Target::Document(range), move || {
+                Ok(tools::check_json(&text, &dialect, line))
+            });
+            return;
+        }
         if !self.tool_running && self.recorder.active && !self.document().private {
             self.recorder.waiting = Some(tool)
         }
@@ -182,6 +295,84 @@ impl Editor {
                 }
                 self.document().buffer.replace(range.clone(), &text);
                 self.move_cursor(range.start + text.len() as i32);
+            }
+            Ok(Output::Formatted(text)) => {
+                self.compare_fragment(id, &format!("Formatted · {}", self.document().name), text);
+            }
+            Ok(Output::Image(name, pixels)) => {
+                let count = self
+                    .pages
+                    .values()
+                    .filter(|page| {
+                        page.comparison.is_none()
+                            && page.icon
+                                == crate::icons::PaletteIcon::File(crate::icons::FileIcon::Image)
+                    })
+                    .count();
+                if count >= 4 {
+                    self.ui.notice(
+                        "Close a media preview to open another. Up to four are kept in memory.",
+                    );
+                    return;
+                }
+                match crate::workbench::Page::preview(&self.ui.window, &self.ui.colors, pixels) {
+                    Ok(page) => self.mount_page(name, page),
+                    Err(error) => self.ui.notice(&error),
+                }
+            }
+            Ok(Output::ConfigIssue(line, column, reason)) => {
+                self.jump_to_line(line);
+                self.ui
+                    .notice(&format!("Line {line}, column {column} · {reason}"));
+            }
+            Ok(Output::MaskedKeys(keys)) => {
+                if keys.is_empty() {
+                    self.ui.notice("No simple configuration keys found.");
+                    return;
+                }
+                let rows = keys
+                    .into_iter()
+                    .map(|(line, key)| (key, palette::Choice::MaskedKey(id, revision, line)))
+                    .collect();
+                self.choices(crate::ui::MASKED, rows);
+                self.ui.cover_source();
+            }
+            Ok(Output::Outline(lines)) => {
+                let rows = lines
+                    .into_iter()
+                    .map(|(line, name)| {
+                        (
+                            format!("Line {line} · {name}"),
+                            palette::Choice::Action(Action::LocateIssue(id, revision, line)),
+                        )
+                    })
+                    .collect();
+                self.choices("XML Outline · Go to element", rows);
+            }
+            Ok(Output::Validation(total, issues)) => {
+                if total == 0 {
+                    self.ui.notice("Valid JSON");
+                } else if issues.len() == 1 || self.document().private {
+                    let (line, reason) = &issues[0];
+                    self.jump_to_line(*line);
+                    self.ui.notice(&format!("Line {line} · {reason}"));
+                } else {
+                    let title = if total > issues.len() {
+                        format!("{total} invalid records · First {}", issues.len())
+                    } else {
+                        format!("{total} invalid records · Go to line")
+                    };
+                    let rows = issues
+                        .into_iter()
+                        .map(|(line, error)| {
+                            (
+                                format!("Line {line} · {error}"),
+                                palette::Choice::Action(Action::LocateIssue(id, revision, line)),
+                            )
+                        })
+                        .collect();
+                    self.choices(&title, rows);
+                }
             }
             Ok(Output::Summary(text)) => {
                 if !self.document().private {

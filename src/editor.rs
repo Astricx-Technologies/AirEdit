@@ -3,6 +3,8 @@ pub(crate) mod accessibility;
 #[cfg(windows)]
 #[path = "editor/windows_accessibility.rs"]
 pub(crate) mod accessibility;
+#[cfg(any(windows, test))]
+mod accessible_text;
 mod capture;
 mod closing;
 mod compare_jobs;
@@ -19,12 +21,15 @@ mod folder_replace;
 mod folding;
 mod hex;
 mod large_file;
+mod lens;
 mod multi_edit;
 mod palette;
 mod reading;
 mod recovery;
 mod review;
+mod save_all;
 mod saving;
+mod snapshots;
 pub(crate) use palette::{ChangesResult, KeyResult, TimelineResult, TreeResult};
 pub(crate) use saving::Written;
 pub(crate) use watching::Report;
@@ -101,6 +106,11 @@ pub struct Editor {
     page_edits: HashMap<u64, crate::large::Patch>,
     writing_page: Option<u64>,
     saves: HashMap<u64, saving::Job>,
+    batch: save_all::Batch,
+    recent_tabs: bool,
+    language_rules: Vec<crate::languages::ProjectRule>,
+    tab_history: Vec<u64>,
+    tab_cycle: Vec<u64>,
     note_failures: HashSet<u64>,
     language_servers: HashMap<String, PathBuf>,
     requesting_language: bool,
@@ -109,6 +119,12 @@ pub struct Editor {
     tool_running: bool,
     auto_indent: bool,
     pair_brackets: bool,
+    disable_word_highlight: bool,
+    disable_paste_hints: bool,
+    lens: Option<lens::Lens>,
+    lens_serial: u64,
+    lens_busy: bool,
+    snapshots: HashMap<u64, snapshots::Track>,
     word_wrap: bool,
     styles: Buffer,
     rendered_styles: Vec<u8>,
@@ -125,10 +141,12 @@ pub struct Editor {
     history_paused: bool,
     updater: updater::State,
     storage: Option<Storage>,
+    secondary_store: Option<Storage>,
     pub exit_on_last_close: bool,
     capture: crate::capture::Capture,
     scratch_path: Option<PathBuf>,
     counts_pending: bool,
+    selected: daily::Selected,
     review: review::State,
     pending_quit: Option<(u64, saving::QuitPlan)>,
     checkpoint_timer: bool,
@@ -153,10 +171,15 @@ impl Editor {
         use crate::session::Startup;
         let demo = matches!(startup, Startup::Demo);
         let mut warnings = Vec::new();
-        let (storage, session) = startup.finish(&mut warnings);
+        let extra = matches!(startup, Startup::Extra { .. });
+        let (mut storage, session) = startup.finish(&mut warnings);
+        let secondary_store = if extra { storage.take() } else { None };
         crate::actions::shortcuts::restore(&session.view.shortcuts);
         crate::startup_mark("session");
-        let ui = Ui::new(sender, session.view.theme, session.view.profile);
+        let mut ui = Ui::new(sender, session.view.theme, session.view.profile);
+        ui.quick_actions = session.view.quick_actions.unwrap_or(cfg!(windows));
+        ui.toolbar_pins = session.view.toolbar_pins;
+        ui.restore_tools(&session.view.toolbar_order);
         crate::startup_mark("controls");
         let loader = reader.attach(sender);
         let (highlighter, syntax_jobs) = syntax::Queue::channel();
@@ -223,6 +246,11 @@ impl Editor {
             page_edits: HashMap::new(),
             writing_page: None,
             saves: HashMap::new(),
+            batch: Default::default(),
+            recent_tabs: session.view.recent_tabs,
+            language_rules: session.language_rules.into_iter().take(128).collect(),
+            tab_history: Vec::new(),
+            tab_cycle: Vec::new(),
             note_failures: HashSet::new(),
             language_servers: HashMap::new(),
             requesting_language: false,
@@ -231,6 +259,12 @@ impl Editor {
             tool_running: false,
             auto_indent: session.view.auto_indent.unwrap_or(true),
             pair_brackets: session.view.pair_brackets,
+            disable_word_highlight: session.view.disable_word_highlight,
+            disable_paste_hints: session.view.disable_paste_hints,
+            lens: None,
+            lens_serial: 0,
+            lens_busy: false,
+            snapshots: HashMap::new(),
             recent_files: session
                 .recent_files
                 .into_iter()
@@ -259,8 +293,10 @@ impl Editor {
             capture: Default::default(),
             scratch_path: storage.as_ref().map(Storage::scratchpad),
             storage,
+            secondary_store,
             exit_on_last_close: false,
             counts_pending: false,
+            selected: Default::default(),
             review: review::State::default(),
             pending_quit: None,
             checkpoint_timer: false,
@@ -392,7 +428,7 @@ impl Editor {
         if state.root.is_some() {
             state.start_index();
         }
-        if !demo && state.storage.is_none() {
+        if !demo && state.recovery_store().is_none() {
             state.ui.warn_no_recovery();
         }
         if let Some(key) = session.capture_key
@@ -443,6 +479,7 @@ impl Editor {
         self.sync_folds();
         match message {
             Message::UtilityTick(id) => self.reading_tick(id),
+            Message::InspectLog(id) => self.inspect_log(id),
             Message::LogRead(id, result) => self.log_ready(id, result),
             Message::CompareLog(id) => self.compare_log(id),
             Message::CopyNewMatches(id) => self.copy_new_matches(id),
@@ -450,6 +487,9 @@ impl Editor {
             Message::UpdateTick => self.update_tick(),
             Message::UpdateDone(outcome) => self.update_done(outcome),
             Message::ReviewUpdate => self.review_update(),
+            Message::Pasted(origin, start) => self.suggest_paste(origin, start),
+            Message::Lens(token, request) => self.lens_request(token, request),
+            Message::LensReady(token, result) => self.finish_lens(token, result),
             Message::VisualTick => (),
             Message::SettingsFrame => self.settings_frame(),
             Message::DismissSettings => self.dismiss_settings(true),
@@ -565,6 +605,17 @@ impl Editor {
             Message::RefreshFind => self.find_timer(),
             Message::PumpFind => self.pump_find(),
             Message::FindSide(side) => self.choose_find_side(side),
+            Message::EndTabCycle => self.tab_cycle.clear(),
+            Message::MeasureSelection => {
+                self.selected.pending = false;
+                if self.selected.advance(
+                    self.document().id,
+                    self.document().buffer.clone(),
+                    self.sender,
+                ) {
+                    self.update_status();
+                }
+            }
             Message::TextCounts(id, revision, selection, counts) => {
                 self.counts_pending = false;
                 if self.document().id == id
@@ -699,6 +750,7 @@ impl Editor {
                 self.focus_pane(right);
                 self.toggle_gutter(header);
             }
+            Message::ReadingLayout => self.show_active_page(),
             Message::ResizePanes(None) => self.ui.resize_split(),
             Message::ResizePanes(Some(id)) => {
                 if let Some(page) = self.pages.get_mut(&id) {
@@ -727,8 +779,69 @@ impl Editor {
             }
             Message::KeyOptions(result) => self.key_choices(*result),
             Message::ClipboardSource(id, text) => self.compare_fragment(id, "Clipboard", text),
+            Message::Rescan(id) => self.rescan_comparison(id),
             Message::Rediff(id) => self.refresh_comparison(id),
             Message::CompareCopy => self.copy_comparison(),
+            Message::TableView(id, mode) => {
+                use crate::workbench::grid::View;
+                if self.document().id == id {
+                    let query = if mode == View::Filter {
+                        let Some(q) =
+                            self.ui
+                                .prompt("Filter selected column", "Contains text", "", "Filter")
+                        else {
+                            return;
+                        };
+                        q
+                    } else {
+                        String::new()
+                    };
+                    if let Some(grid) = self.grids.get_mut(&id)
+                        && let Err(e) = grid.view(id, mode, query, self.sender)
+                    {
+                        self.ui.notice(e);
+                    }
+                    if mode == View::Reset {
+                        self.update_status();
+                    }
+                }
+            }
+            Message::TableRows(id, projection) => {
+                if let Some(grid) = self.grids.get_mut(&id) {
+                    grid.project(*projection);
+                    if self.document().id == id {
+                        self.update_status();
+                    }
+                }
+            }
+            Message::DragTool(index, x, y) => {
+                if self.ui.reorder_tool(index, x, y) {
+                    self.schedule_checkpoint();
+                }
+            }
+            Message::SetDelimiter(id, sep) => {
+                if self.document().id == id
+                    && let Some(grid) = self.grids.get_mut(&id)
+                    && grid.change_separator(sep)
+                {
+                    self.refresh_grid(id);
+                }
+            }
+            Message::ExportJson(id) => {
+                if id == self.document().id
+                    && let Some(pad) = self.pages.get(&id).and_then(|p| p.json_pad.as_ref())
+                {
+                    if pad.can_export_output()
+                        && pad.pane(1).take_focus().is_ok()
+                        && pad.selected() == 1
+                    {
+                        self.save(self.active, true);
+                    } else {
+                        self.ui
+                            .notice("Format valid JSON before exporting the output.");
+                    }
+                }
+            }
             Message::CopyCells(id) => self.copy_cells(id),
             Message::PasteCells(id) => self.paste_cells(id, None),
             Message::TableIndexed(id, result) => self.finish_table_index(id, *result),
@@ -755,6 +868,21 @@ impl Editor {
                     self.add_cursor_at(self.source_position(position));
                 }
             }
+            Message::HighlightWord(origin) => {
+                if !self.disable_word_highlight
+                    && origin
+                        == crate::multicursor::Origin::new(
+                            &self.ui.editor,
+                            self.ui.active_on_right(),
+                        )
+                    && !self.pages.contains_key(&self.document().id)
+                    && self.multi_state.count() < 2
+                {
+                    self.document().buffer.pick_word(self.selection());
+                    self.paint_editor();
+                    self.ui.redraw_editor();
+                }
+            }
             Message::MultiClear(origin) => {
                 if self.accepts_cursor_input(origin) {
                     self.clear_multicursor();
@@ -770,6 +898,7 @@ impl Editor {
                 self.finish_large_search(id, request, result)
             }
             Message::Folder(event) => self.folder_event(event),
+            Message::FolderFilters(ticket, result) => self.finish_filters(ticket, result),
             Message::FolderPreview(generation, result) => {
                 self.finish_folder_preview(generation, result)
             }
@@ -787,10 +916,31 @@ impl Editor {
                     }
                 }
             }
-            Message::HistoryText(id, path, name, result) => {
+            Message::HistoryStep(page, at) => self.choose_snapshot(page, at),
+            Message::HistoryLoaded(page, left, seq, at, text) => {
+                self.load_snapshot(page, left, seq, at, text)
+            }
+            Message::HistoryText(id, path, name, result, list, at) => {
                 if self.document().id == id && self.document().path.as_ref() == Some(&path) {
                     match result {
-                        Ok(text) => self.compare_fragment(id, &name, text),
+                        Ok(text) => {
+                            let before = self.documents.len();
+                            self.compare_fragment(id, &name, text);
+                            if self.documents.len() > before && at < list.len() {
+                                let snapshot = self.documents[before].id;
+                                self.snapshots.insert(
+                                    snapshot,
+                                    snapshots::Track {
+                                        reading: false,
+                                        queued: None,
+                                        list,
+                                        at,
+                                        seq: 0,
+                                        live: id,
+                                    },
+                                );
+                            }
+                        }
                         Err(e) => self.error("Could not open local version", e),
                     }
                 }
@@ -823,6 +973,9 @@ impl Editor {
             Message::SheetReview(id, revision, result) => self.show_review(id, revision, result),
             Message::FolderApplied(result) => self.finish_folder_apply(result),
         }
+        if !self.tab_cycle.is_empty() && !app::event_state().contains(fltk::enums::Shortcut::Ctrl) {
+            self.tab_cycle.clear();
+        }
         self.check_capture_owner();
     }
 
@@ -848,6 +1001,7 @@ impl Editor {
                 page.place(x, y, w, h);
             }
         }
+        self.layout_lens();
         if resized {
             self.ui.window.redraw();
         }
@@ -963,7 +1117,7 @@ impl Editor {
         }
         let position = self.cursor_position();
         let current_position = (self.documents[index].id, revision, position);
-        if self.last_position != Some(current_position) {
+        if self.last_position != Some(current_position) || self.selected.range != self.selection() {
             // FLTK marks the widget for full layout even on a single typed
             // byte. Its edit callback also queues a precise redisplay range.
             // Keep the latter, expanded to the entire line for ligatures. A
@@ -1042,6 +1196,10 @@ impl Editor {
                     | Action::ExportPdf
                     | Action::JsonTools
                     | Action::JsonTree
+                    | Action::PreviewFormat
+                    | Action::PreviewSvg
+                    | Action::MaskConfig
+                    | Action::XmlOutline
                     | Action::Table
                     | Action::CompareFile
                     | Action::PreviewMarkdown
@@ -1093,6 +1251,8 @@ impl Editor {
                     | Action::ToggleClipboardHistory
                     | Action::TogglePairing
                     | Action::ToggleGuides
+                    | Action::TogglePasteHints
+                    | Action::ToggleMatches
                     | Action::ToggleWhitespace
                     | Action::ToggleMinimap
                     | Action::ToggleLigatures
@@ -1109,6 +1269,9 @@ impl Editor {
             }
         }
         if (self.document().large.is_some() || self.document().read_only)
+            && !(action == Action::Tool(crate::tools::Tool::JsonValidate)
+                && self.document().large.is_none()
+                && !self.pages.contains_key(&self.document().id))
             && matches!(
                 action,
                 Action::Duplicate
@@ -1148,11 +1311,19 @@ impl Editor {
                 }
             }
             Action::New => self.new_tab(),
-            Action::NewWindow => {
+            Action::NewWindow | Action::RecoverWindow => {
                 let view = self.window_settings();
                 match std::env::current_exe().and_then(|exe| {
                     std::process::Command::new(exe)
-                        .args(["--new-window", "--inherit-view"])
+                        .args(crate::session::is_portable().then_some("--portable"))
+                        .args([
+                            if action == Action::NewWindow {
+                                "--new-window"
+                            } else {
+                                "--recover-window"
+                            },
+                            "--inherit-view",
+                        ])
                         .stdin(std::process::Stdio::piped())
                         .spawn()
                 }) {
@@ -1219,6 +1390,7 @@ impl Editor {
             Action::NewProjectFolder => {
                 self.begin_create(None, crate::workspace::create::Kind::Folder)
             }
+            Action::SaveAll => self.save_all(),
             Action::Save | Action::SaveAs => {
                 self.save(self.active, action == Action::SaveAs);
             }
@@ -1277,13 +1449,49 @@ impl Editor {
             Action::NextPane | Action::PreviousPane => {
                 self.cycle_panes(action == Action::PreviousPane)
             }
-            Action::NextTab | Action::PreviousTab => {
-                let count = self.documents.len();
-                self.activate(if action == Action::NextTab {
-                    (self.active + 1) % count
+            Action::RecentTabs => {
+                self.tab_cycle.clear();
+                self.recent_tabs = !self.recent_tabs;
+                self.ui.notice(if self.recent_tabs {
+                    "Ctrl+Tab · Recent tabs first"
                 } else {
-                    (self.active + count - 1) % count
+                    "Ctrl+Tab · Tab order"
                 });
+                self.schedule_checkpoint();
+            }
+            Action::StepTab(reverse) if self.recent_tabs => {
+                if self.tab_cycle.is_empty() {
+                    self.tab_cycle
+                        .extend(self.tab_history.iter().rev().copied());
+                    for d in &self.documents {
+                        if !self.tab_cycle.contains(&d.id) {
+                            self.tab_cycle.push(d.id);
+                        }
+                    }
+                }
+                self.tab_cycle
+                    .retain(|id| self.documents.iter().any(|d| d.id == *id));
+                if let Some(current) = self
+                    .tab_cycle
+                    .iter()
+                    .position(|id| *id == self.document().id)
+                {
+                    let count = self.tab_cycle.len();
+                    let next = (current + if reverse { count - 1 } else { 1 }) % count;
+                    if let Some(index) = self.tab_index(self.tab_cycle[next]) {
+                        self.activate(index);
+                    }
+                }
+            }
+            Action::StepTab(_) | Action::NextTab | Action::PreviousTab => {
+                let count = self.documents.len();
+                self.activate(
+                    if matches!(action, Action::NextTab | Action::StepTab(false)) {
+                        (self.active + 1) % count
+                    } else {
+                        (self.active + count - 1) % count
+                    },
+                );
             }
             Action::GoToLine if self.document().large.is_some() => {
                 self.large_page_action(Action::LargeJump)
@@ -1332,6 +1540,81 @@ impl Editor {
                     }
                 }
             }
+            Action::ProjectLanguage => self.remember_language(),
+            Action::CustomizeToolbar => {
+                let rows = crate::ui::PINNABLE
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (label, _))| {
+                        (
+                            label.to_string(),
+                            palette::Choice::Action(Action::ToggleToolbarPin(i)),
+                        )
+                    })
+                    .collect();
+                self.choices(crate::ui::TOOLBAR, rows);
+            }
+            Action::ToggleToolbarPin(i) => {
+                if let Some(&(label, _)) = crate::ui::PINNABLE.get(i) {
+                    self.ui.toolbar_pins ^= 1 << i;
+                    let pinned = self.ui.toolbar_pins & (1 << i) != 0;
+                    self.ui.quick_actions |= pinned;
+                    self.ui.layout();
+                    self.refresh_tabs();
+                    self.schedule_checkpoint();
+                    self.ui.notice(&format!(
+                        "{label} · {}",
+                        if pinned {
+                            "Pinned to toolbar"
+                        } else {
+                            "Unpinned"
+                        }
+                    ));
+                }
+            }
+            Action::QuickActions => {
+                self.ui.quick_actions = !self.ui.quick_actions;
+                self.ui.layout();
+                self.refresh_tabs();
+                self.schedule_checkpoint();
+                self.ui.notice(if self.ui.quick_actions {
+                    "File toolbar on · Shown when space permits"
+                } else {
+                    "File toolbar off"
+                });
+            }
+            Action::LocateIssue(id, rev, line) => {
+                if self.document().id == id && self.document().buffer.revision() == rev {
+                    self.jump_to_line(line);
+                } else {
+                    self.ui.notice("Document changed · Run the command again.");
+                }
+            }
+            Action::FileWrap => {
+                let doc = &mut self.documents[self.active];
+                doc.wrap = match doc.wrap {
+                    None => Some(!self.word_wrap),
+                    Some(b) if b != self.word_wrap => Some(self.word_wrap),
+                    _ => None,
+                };
+                self.ui.notice(match doc.wrap {
+                    None => "Word wrap · Follow editor setting",
+                    Some(true) => "Word wrap · On for this file",
+                    Some(false) => "Word wrap · Off for this file",
+                });
+                self.sync_word_wrap();
+                self.update_status();
+                self.schedule_checkpoint();
+            }
+            Action::ToggleWrap
+                if self.settings_overlay.is_none() && self.document().wrap.is_some() =>
+            {
+                let doc = &mut self.documents[self.active];
+                doc.wrap = doc.wrap.map(|v| !v);
+                self.sync_word_wrap();
+                self.update_status();
+                self.schedule_checkpoint();
+            }
             Action::ToggleWrap => {
                 self.word_wrap = !self.word_wrap;
                 self.sync_word_wrap();
@@ -1347,6 +1630,22 @@ impl Editor {
                 self.schedule_checkpoint();
             }
             Action::ToggleIndent | Action::TogglePairing => self.toggle_editing_options(action),
+            Action::DataLens => self.inspect_selection(),
+            Action::TogglePasteHints => {
+                self.disable_paste_hints = !self.disable_paste_hints;
+                self.schedule_checkpoint();
+            }
+            Action::ToggleMatches => {
+                self.disable_word_highlight = !self.disable_word_highlight;
+                if self.disable_word_highlight {
+                    for doc in &self.documents {
+                        doc.buffer.pick_word(None);
+                    }
+                    self.paint_editor();
+                    self.ui.redraw_editor();
+                }
+                self.schedule_checkpoint();
+            }
             Action::ToggleWhitespace | Action::ToggleGuides => {
                 let (whitespace, guides) = self.ui.display_marks();
                 self.ui.set_display_marks(
@@ -1463,7 +1762,42 @@ impl Editor {
             Action::StartMacro | Action::StopMacro | Action::RunMacro | Action::BatchMacro => {
                 self.macro_action(action)
             }
-            Action::FormatDocument | Action::FormatSelection => self.format_code(action),
+            Action::PreviewSvg => self.preview_svg(),
+            Action::ValidateConfig | Action::MaskConfig => self.inspect_configuration(action),
+            Action::SqlDialect => {
+                let doc = self.document();
+                self.choices(
+                    "SQL formatting · This document",
+                    crate::tools::SqlDialect::ALL
+                        .into_iter()
+                        .map(|dialect| {
+                            let suffix = if doc.sql_dialect == dialect {
+                                " · Current"
+                            } else {
+                                ""
+                            };
+                            (
+                                format!("{}{suffix}", dialect.name()),
+                                palette::Choice::Action(Action::SetSqlDialect(doc.id, dialect)),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            Action::SetSqlDialect(id, dialect) => {
+                if id == self.document().id {
+                    self.documents[self.active].sql_dialect = dialect;
+                    self.schedule_checkpoint();
+                    self.ui.notice(&format!(
+                        "{} · Use Preview Formatting to review changes",
+                        dialect.name()
+                    ));
+                }
+            }
+            Action::XmlOutline => self.browse_xml(),
+            Action::FormatDocument | Action::FormatSelection | Action::PreviewFormat => {
+                self.format_code(action)
+            }
             Action::Tool(tool) => self.run_tool(tool),
             Action::ExplainChange | Action::RedactChange | Action::LogCounts => {
                 self.evidence_action(action)
@@ -1589,6 +1923,15 @@ impl Editor {
                 self.schedule_checkpoint();
             }
             Action::Encoding(encoding) => {
+                if self.document().format.encoding != encoding
+                    && !self.confirm_conversion(
+                        "encoding",
+                        self.document().format.encoding_label(),
+                        encoding.label(),
+                    )
+                {
+                    return;
+                }
                 let document = &mut self.documents[self.active];
                 if document.format.encoding != encoding {
                     document.format.set_encoding(encoding);
@@ -1597,6 +1940,20 @@ impl Editor {
                 }
             }
             Action::LineEnding(line_ending) => {
+                let current = self.document().format;
+                if (current.line_ending != line_ending || current.mixed)
+                    && !self.confirm_conversion(
+                        "line endings",
+                        if current.mixed {
+                            "Mixed"
+                        } else {
+                            current.line_ending.label()
+                        },
+                        line_ending.label(),
+                    )
+                {
+                    return;
+                }
                 let document = &mut self.documents[self.active];
                 if document.format.line_ending != line_ending || document.format.mixed {
                     document.format.line_ending = line_ending;
@@ -1608,6 +1965,24 @@ impl Editor {
         }
     }
 
+    fn confirm_conversion(&self, field: &str, from: &str, to: &str) -> bool {
+        let doc = self.document();
+        if doc.path.is_none() || doc.buffer.len() == 0 {
+            return true;
+        }
+        let script = matches!(
+            doc.language(),
+            "Batch" | "Bash" | "Makefile" | "PowerShell" | "Dockerfile" | "Gradle" | "Python"
+        ) || doc
+            .buffer
+            .range(0..doc.buffer.align(doc.buffer.len().min(2)))
+            == "#!";
+        if !script && !doc.format.mixed {
+            return true;
+        }
+        self.ui.confirm_change(&format!("Change {field}?"), &format!("{from} → {to}\n\nThis affects the entire file on the next save. Some tools depend on the original format."), "Change",false)
+    }
+
     fn document(&self) -> &Document {
         &self.documents[self.active]
     }
@@ -1617,7 +1992,14 @@ impl Editor {
     }
 
     fn wrap_allowed(&self, document: &Document) -> bool {
-        (self.word_wrap || self.ui.writing.get())
+        (document.wrap.unwrap_or(self.word_wrap)
+            || self.ui.writing.get()
+            || (self.ui.lens_bounds.is_some()
+                && self
+                    .lens
+                    .as_ref()
+                    .is_some_and(|l| l.for_document(document.id))
+                && document.buffer.len() <= 32 * 1024))
             && document.large.is_none()
             && document.buffer.len() as u64 <= crate::large::AUTO_PAGE_BYTES
     }
@@ -1635,6 +2017,13 @@ impl Editor {
     }
 
     fn bind_active(&mut self) {
+        let current = &mut self.documents[self.active];
+        current.project_language = current
+            .path
+            .as_deref()
+            .filter(|_| !current.private)
+            .and_then(|path| crate::languages::mapped(&self.language_rules, path));
+
         if self.ui.writing.get() {
             self.toggle_writing();
         }
@@ -1798,6 +2187,12 @@ impl Editor {
     }
 
     fn update_caption(&mut self) {
+        let id = self.documents[self.active].id;
+        if self.tab_history.last() != Some(&id) {
+            self.tab_history
+                .retain(|old| *old != id && self.documents.iter().any(|d| d.id == *old));
+            self.tab_history.push(id);
+        }
         let doc = &self.documents[self.active];
         let name = if doc.private {
             "Private tab"
@@ -1883,7 +2278,7 @@ impl Editor {
                 .then_some(self.ui.wrap_modes()[0])
         };
         self.ui.set_wrap_status(wrapping);
-        let document = self.document();
+        let document = &self.documents[self.active];
         let icon = document
             .language
             .as_deref()
@@ -1981,15 +2376,26 @@ impl Editor {
         }
         let (line, column) = document.buffer.line_and_column(self.cursor_position());
         let count = self.multi_state.count();
+        let selection = self.selection();
+        let document = &self.documents[self.active];
+        let measure = self
+            .selected
+            .start(document.id, &document.buffer, selection, self.sender);
         let position = if count > 1 {
             format!("{count} cursors · Ln {line}")
+        } else if let Some(label) = measure {
+            if self.ui.window.w() >= 830 {
+                format!("Sel {label}  ·  Ln {line}, Col {column}")
+            } else {
+                format!("Sel {label}")
+            }
         } else if document.read_only {
             format!("Read-only · Ln {line}, Col {column}")
         } else {
             format!("Ln {line}, Col {column}")
         };
         let encoding = document.format.encoding_label();
-        let language = match document.language() {
+        let language = match crate::languages::dialect(document.language(), &document.name) {
             "Shell-Unix-Generic" => "Shell",
             other => other,
         }
@@ -2114,6 +2520,11 @@ impl Editor {
     }
 
     fn paint_editor(&mut self) {
+        if self.document().buffer.check_word(self.selection())
+            && self.document().buffer.len() as usize > syntax::MAX_STYLED_BYTES
+        {
+            self.ui.redraw_editor();
+        }
         let Some(mut styles) = self.syntax_styles() else {
             self.ui.set_match_end(None);
             return;
@@ -2123,6 +2534,9 @@ impl Editor {
         let end = (line.end as usize + 1).min(styles.len());
         for style in &mut styles[line.start as usize..end] {
             *style += 8;
+        }
+        if !self.find.current_for(doc) && doc.review.is_none() {
+            doc.buffer.mark_word(&mut styles);
         }
         self.mark_brackets(&mut styles);
         if doc.review.is_some() {
@@ -2205,12 +2619,15 @@ impl Editor {
         self.ui.minimap_cursor(line);
     }
 
+    fn recovery_store(&self) -> Option<&Storage> {
+        self.storage.as_ref().or(self.secondary_store.as_ref())
+    }
     fn schedule_checkpoint(&mut self) {
         // New session state, including a settings change, supersedes Quit.
         if self.pending_quit.take().is_some() {
             self.ui.notice("Quit cancelled · your workspace changed.");
         }
-        if (self.storage.is_some() || self.scratch_path.is_some())
+        if (self.recovery_store().is_some() || self.scratch_path.is_some())
             && !std::mem::replace(&mut self.checkpoint_timer, true)
         {
             let sender = self.sender;
@@ -2267,6 +2684,7 @@ impl Editor {
             split_editor: self.ui.split(),
             capture_key: self.capture.preferred(),
             snippets: self.writing.snippets.clone(),
+            language_rules: self.language_rules.clone(),
             root: self.root.clone(),
             active: active.min(tabs.len().saturating_sub(1)),
             tabs,
@@ -2290,11 +2708,17 @@ impl Editor {
             minimap: self.preferences.minimap.get(),
             auto_indent: Some(self.auto_indent),
             pair_brackets: self.pair_brackets,
+            disable_word_highlight: self.disable_word_highlight,
+            disable_paste_hints: self.disable_paste_hints,
             show_whitespace: self.ui.display_marks().0,
             indent_guides: self.ui.display_marks().1,
             profile: self.ui.profile.get(),
             shortcuts: crate::actions::shortcuts::saved(),
             word_wrap: self.word_wrap,
+            recent_tabs: self.recent_tabs,
+            quick_actions: Some(self.ui.quick_actions),
+            toolbar_pins: self.ui.toolbar_pins,
+            toolbar_order: self.ui.toolbar_order.clone(),
         }
     }
 
@@ -2306,14 +2730,15 @@ impl Editor {
             }
             self.finish_checkpoint();
         }
-        if self.storage.is_some() && self.checkpoint_copy.is_none() {
+        if self.recovery_store().is_some() && self.checkpoint_copy.is_none() {
             self.checkpoint_copy = Some(recovery::Batch::default());
             self.continue_checkpoint();
         }
     }
 
     fn continue_checkpoint(&mut self) {
-        let (Some(mut batch), Some(storage)) = (self.checkpoint_copy.take(), self.storage.clone())
+        let (Some(mut batch), Some(storage)) =
+            (self.checkpoint_copy.take(), self.recovery_store().cloned())
         else {
             return;
         };
@@ -2365,7 +2790,7 @@ impl Editor {
         self.checkpoint_copy = None;
         // Synchronous barrier for fixtures that immediately reopen the session.
         self.finish_checkpoint();
-        let Some(storage) = &self.storage else {
+        let Some(storage) = self.recovery_store() else {
             return false;
         };
         let result = storage.checkpoint(self.recovery_snapshot());

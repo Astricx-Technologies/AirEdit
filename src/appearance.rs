@@ -87,17 +87,17 @@ impl Palette {
         let c = Color::from_hex;
         let (paper, chrome, ink, muted, line, accent, focus, highlight, find, tones) = match theme {
             Theme::White => (
-                0xfcfcfd,
-                0xf1f3f6,
-                0x202a34,
-                0x5e6973,
-                0xe0e5ea,
-                0x007aff,
-                0xd6e8ff,
-                0xe2eefe,
-                0xf6e9bb,
+                0xffffff,
+                0xf4f6f9,
+                0x202635,
+                0x606d81,
+                0xdce2ea,
+                0x0878ed,
+                0xe5f1ff,
+                0xdbebff,
+                0xffedaa,
                 [
-                    0x202a34, 0x095dd3, 0xa34514, 0x4d7156, 0x087969, 0x2958bc, 0x855200, 0x087969,
+                    0x202635, 0x095dd3, 0xa34514, 0x4d7156, 0x087969, 0x2958bc, 0x855200, 0x087969,
                 ],
             ),
             Theme::Slate => (
@@ -468,9 +468,9 @@ pub fn record_input(event: Event) {
     }
 }
 
-pub fn hovered(button: &Button) -> bool {
+pub fn hovered(button: &impl WidgetExt) -> bool {
     app::event_inside_widget(button)
-        && app::belowmouse::<Button>()
+        && app::belowmouse::<fltk::widget::Widget>()
             .is_some_and(|other| other.as_widget_ptr() == button.as_widget_ptr())
 }
 
@@ -507,13 +507,22 @@ pub(crate) fn disc(cx: i32, cy: i32, r: i32, color: Color) {
 }
 
 pub(crate) fn draw_switch(x: i32, y: i32, position: f32, p: Palette) {
+    switch_track(x, y, position, p, 34, 18)
+}
+
+pub(crate) fn settings_switch(x: i32, y: i32, position: f32, p: Palette) {
+    switch_track(x, y, position, p, 39, 22)
+}
+
+fn switch_track(x: i32, y: i32, position: f32, p: Palette, w: i32, h: i32) {
     let off = Color::color_average(p.muted, p.paper, 0.52);
     d::set_draw_color(Color::color_average(p.accent, off, position));
-    fill_rounded(x, y, 34, 18, 9);
+    let radius = h / 2;
+    fill_rounded(x, y, w, h, radius);
     disc(
-        x + 9 + (16. * position).round() as i32,
-        y + 9,
-        7,
+        x + radius + ((w - h) as f32 * position).round() as i32,
+        y + radius,
+        radius - 2,
         Color::White,
     );
 }
