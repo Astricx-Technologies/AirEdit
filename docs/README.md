@@ -1,6 +1,6 @@
 # AirEdit task guides
 
-Start with the [user guide](guide.md) or jump to a task. Instructions cover AirEdit 1.0.4. Sections marked **Unreleased** describe changes on this branch.
+Start with the [user guide](guide.md) or jump to a task. Instructions cover AirEdit 1.0.5.
 
 | I want to… | Start here |
 | --- | --- |

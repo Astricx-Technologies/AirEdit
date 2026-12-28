@@ -1,10 +1,26 @@
 # AirEdit release notes
 
-## Unreleased
+## 1.0.5
+
+### What changed
 
 - Large File Mode shows the file size and explains how to search beyond the page. Applying a page edit checks free space for the replacement and reports progress with an estimated time remaining.
 - Search Settings with ⌘F or Ctrl+F. Browse color samples, keep up to 16 imported themes, export the current palette to a new file and remove imports you no longer use.
 - Try the Parchment and Iris palettes and the new [task guides](docs/README.md).
+
+### Updating
+
+Choose **Check for Updates… → Download**. Save your work and quit AirEdit before installing. On macOS, drag AirEdit to Applications and replace the older copy.
+
+### Downloads
+
+| System | Choose a package | Installation guide |
+| --- | --- | --- |
+| macOS on Apple silicon | [DMG](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.5/AirEdit-macOS-arm64.dmg) | [macOS guide](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.5/AirEdit-macOS-Guide.pdf) |
+| Windows x64 | [Setup EXE](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.5/AirEdit-Windows-x64-Setup.exe) or [Portable ZIP](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.5/AirEdit-Windows-x64-Portable.zip) | [Windows guide](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.5/AirEdit-Windows-Guide.pdf) |
+| Linux x86-64 | [Debian package](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.5/AirEdit-Linux-amd64.deb) or [AppImage](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.5/AirEdit-Linux-x86_64.AppImage) | [Linux guide](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.5/AirEdit-Linux-Guide.pdf) |
+
+Compare your download against [SHA256SUMS.txt](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.5/SHA256SUMS.txt). Apple has not notarized this macOS build. The Windows packages are unsigned. Review the setup guide before opening your download.
 
 ## 1.0.4
 
