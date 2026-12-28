@@ -385,6 +385,20 @@ mod tests {
     }
 
     #[test]
+    fn bundled_theme_files_import_and_fit_in_the_library() {
+        let mut current = None;
+        let mut others = vec![];
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/themes");
+        for name in ["Harbor", "Parchment", "Iris"] {
+            let path = folder.join(format!("{}.json", name.to_lowercase()));
+            let palette = Custom::load(&path).unwrap();
+            assert_eq!(palette.name, name);
+            remember(&mut current, &mut others, palette).unwrap();
+        }
+        assert_eq!(others.len(), 2);
+    }
+
+    #[test]
     fn legacy_import_survives_switching_and_reopening() {
         let mut saved: crate::session::WindowSettings =
             serde_json::from_value(serde_json::json!({"theme":"Custom", "custom_theme":harbor()}))

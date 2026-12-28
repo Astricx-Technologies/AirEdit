@@ -1354,16 +1354,19 @@ impl Ui {
                         d::set_draw_color(color);
                         appearance::fill_rounded(start + 91 + i as i32 * 12, y + 11, 9, 9, 3);
                     }
+                    // Leave a gap before the swatches even with a wide editor font.
+                    d::push_clip(start + 6, y, 82, h);
                     let mut left = start + 8;
                     for (part, ink) in [
                         ("let ", preview.syntax[1]),
-                        ("id = ", preview.ink),
-                        ("42;", preview.syntax[4]),
+                        ("n=", preview.ink),
+                        ("42;", preview.syntax[5]),
                     ] {
                         d::set_draw_color(ink);
                         d::draw_text(part, left, y + (h + d::height()) / 2 - d::descent());
                         left += d::width(part).round() as i32;
                     }
+                    d::pop_clip();
                     d::pop_clip();
                     w / 2 - 8
                 } else if let Some(Sample::Font(face)) = data.sample {

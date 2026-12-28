@@ -8,10 +8,10 @@
     "muted": "#BBB2D3",
     "border": "#504861",
     "accent": "#CBB0FF",
-    "selection": "#4C386A",
+    "selection": "#45325F",
     "active_line": "#312A45",
-    "find": "#67521F",
-    "removed": "#653444",
+    "find": "#4E3B11",
+    "removed": "#FF9FAE",
     "syntax": [
       "#F4EFFF",
       "#CFAFFF",
