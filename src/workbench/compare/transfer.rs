@@ -138,6 +138,71 @@ fn connect(x: i32, left: i32, right: i32, color: Color) {
     d::end_polygon();
 }
 
+// Never materialize an entire row for a tooltip. Fields use the transfer
+// spans (including generated inserts), not the row at the same height.
+fn short(value: &str) -> String {
+    let mut chars = value.chars().map(|c| if c.is_control() { ' ' } else { c });
+    let mut s: String = chars.by_ref().take(40).collect();
+    if chars.next().is_some() {
+        s.push('…');
+    }
+    if s.is_empty() { "∅".to_owned() } else { s }
+}
+
+fn destination(data: &PreparedComparison, side: usize) -> String {
+    short([&data.source.original, &data.source.modified][side])
+}
+
+fn field_change(data: &PreparedComparison, item: &keyed::Change, side: usize) -> Option<String> {
+    let sources = [data.source.before.flat()?, data.source.after.flat()?];
+    let other = 1 - side;
+    let (target, insert) = item.transfer(side);
+    let old = short(sources[side].get(target)?);
+    let new = short(if let Some(value) = insert {
+        value.as_str()
+    } else {
+        sources[other].get(item.spans[other].clone())?
+    });
+    Some(format!("{old} → {new}"))
+}
+
+fn preview(data: &PreparedComparison, index: usize, side: usize) -> Option<String> {
+    let file = destination(data, side);
+    if let Some(item) = data.records.as_ref().ok()?.get(index) {
+        let change = field_change(data, item, side)?;
+        return Some(format!("{file} · {} · {change}", short(&item.label)));
+    }
+    let hunk = data.alignment.hunks.get(index)?;
+    let target = &hunk[side];
+    Some(format!(
+        "{file} · line {} · replace {} lines with {}",
+        target.start + 1,
+        target.len(),
+        hunk[1 - side].len()
+    ))
+}
+
+pub(super) fn selection_summary(data: &PreparedComparison, index: usize) -> String {
+    let Ok(items) = &data.records else {
+        return String::new();
+    };
+    let Some(item) = items.get(index) else {
+        return String::new();
+    };
+    let label = short(&item.label);
+    let summary = |side| {
+        let file = destination(data, side);
+        let change = field_change(data, item, side).unwrap_or_default();
+        format!("{file}  {change}")
+    };
+    let [left, right] = [CompareCommand::CopyLeft, CompareCommand::CopyRight].map(|c| c.hint());
+    format!(
+        "{label}  ·  {left}  {}    {right}  {}",
+        summary(0),
+        summary(1)
+    )
+}
+
 pub(super) fn hunk_controls(model: &Model, colors: &Colors) -> Frame {
     let mut strip = model.transfer.clone();
     strip.super_draw(false);
@@ -224,6 +289,19 @@ pub(super) fn hunk_controls(model: &Model, colors: &Colors) -> Frame {
             for &Target { index, y } in &frame.columns[side] {
                 let hovered = over.is_some_and(|a| a.side == side && a.index == index);
                 let active = emphasized == Some(index);
+                if hovered {
+                    d::set_draw_color(p.accent);
+                    d::draw_rectf(
+                        if side == 0 {
+                            strip.x()
+                        } else {
+                            strip.x() + strip.w() - 3
+                        },
+                        y - 9,
+                        3,
+                        18,
+                    );
+                }
                 if active {
                     d::set_draw_color(if hovered { p.focus } else { tint });
                     appearance::fill_rounded(x - 10, y - 9, 20, 18, 5);
@@ -312,9 +390,16 @@ pub(super) fn hunk_controls(model: &Model, colors: &Colors) -> Frame {
             _ => target,
         };
         if hover.replace(hovered) != hovered {
-            if let Some(Arrow { side, .. }) = hovered {
-                strip
-                    .set_tooltip(&crate::actions::shortcuts::transfer_hint(side).to_string_lossy());
+            if let Some(Arrow { index, side, .. }) = hovered {
+                let key = crate::actions::shortcuts::transfer_hint(side);
+                let hint = key.to_string_lossy();
+                if hit_model.inputs_current()
+                    && let Some(text) = preview(&hit_model.data.borrow(), index, side)
+                {
+                    strip.set_tooltip(&format!("{text}  ·  {hint}"));
+                } else {
+                    strip.set_tooltip(&hint);
+                }
             } else {
                 strip.set_tooltip("");
             }
@@ -376,5 +461,34 @@ mod tests {
         }
         assert_eq!(targets(None), [unique]);
         assert_eq!(targets(Some(3)), [unique]);
+    }
+}
+
+#[test]
+fn reordered_field_preview_matches_the_destination_in_each_direction() {
+    let snapshot = Comparison {
+        ids: [1, 2],
+        revisions: [0, 0],
+        page: None,
+        ignore: false,
+        original: "store.csv".to_owned(),
+        modified: "studio.csv".to_owned(),
+        before: String::from("id,Copies\nP104,2\nP9,4\n").into(),
+        after: String::from("id,Copies\nP9,4\nP104,20\n").into(),
+        keyed: Some(keyed::Options {
+            delimiter: Some(b','),
+            key: "id".into(),
+            path: String::new(),
+            ignore: String::new(),
+        }),
+    }
+    .prepare_checked()
+    .unwrap();
+    for (side, file, values) in [(0, "store.csv", "2 → 20"), (1, "studio.csv", "20 → 2")] {
+        let text = preview(&snapshot, 0, side).unwrap();
+        assert!(selection_summary(&snapshot, 0).contains(&format!("{file}  {values}")));
+        for part in [file, "P104", "Copies", values] {
+            assert!(text.contains(part), "{text}");
+        }
     }
 }

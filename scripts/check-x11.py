@@ -10,6 +10,9 @@ import sys
 import tempfile
 import time
 
+# The main window is titled “<document> - AirEdit”, including for restored tabs.
+EDITOR_TITLE = r" - AirEdit$"
+
 
 @contextmanager
 def child(*args, **kwargs):
@@ -88,7 +91,7 @@ def capture_workflow(binary, report, root):
     original.write_bytes(b"Selected before capture")
     with child(binary, "--", original, cwd=root) as proc:
         try:
-            win = wait_window("^AirEdit")
+            win = wait_window(EDITOR_TITLE)
             xdo("windowactivate", "--sync", win)
             time.sleep(1)
             key("ctrl+a")
@@ -163,7 +166,7 @@ def drive(binary, report, root):
     other.write_bytes(b"inventory\r\nready")
     with child(binary, "--wait", "--", project, first, cwd=root) as proc:
         try:
-            win = wait_window("^AirEdit")
+            win = wait_window(EDITOR_TITLE)
             xdo("windowactivate", "--sync", win)
             time.sleep(1)
             initial = capture("project")
@@ -269,7 +272,7 @@ def scroll_workflow(binary, report, root, dark=False, narrow_tail=False):
 
     with child(binary, "--", path, cwd=root) as proc:
         try:
-            win = wait_window("^AirEdit")
+            win = wait_window(EDITOR_TITLE)
             xdo("windowactivate", "--sync", win)
             time.sleep(1.2)
             x, y, w, h = window_geometry(win)
@@ -373,7 +376,7 @@ def special_paste(binary, report, root, dark=False):
     path.write_bytes(original)
     with child(binary, "--wait", "--", path, cwd=root) as proc:
         try:
-            win = wait_window("^AirEdit")
+            win = wait_window(EDITOR_TITLE)
             xdo("windowactivate", "--sync", win)
             time.sleep(.8)
             for name, cells, choices, expected in (
@@ -423,7 +426,7 @@ def tree_and_edits(binary, report, root, dark=False):
 
     with child(binary, "--wait", "--", project, other, cwd=root) as proc:
         try:
-            win = wait_window("^AirEdit")
+            win = wait_window(EDITOR_TITLE)
             xdo("windowactivate", "--sync", win)
             time.sleep(.9)
             # Use the native client origin so decorations do not affect 1x measurements.
@@ -525,7 +528,7 @@ def multi_clipboard(binary, report, root, dark=False):
     original = "cost and cost\nunit cost"
     source.write_text(original)
     with child(binary, "--", source, cwd=root) as proc:
-        xdo("windowactivate", "--sync", wait_window("^AirEdit"))
+        xdo("windowactivate", "--sync", wait_window(EDITOR_TITLE))
         time.sleep(.8)
         key("Right")
         key("ctrl+shift+d")
@@ -596,7 +599,7 @@ def fold_edges(binary, report, root, dark=False):
     text = "# First\nCafé\n# Last\n東京"
     source.write_text(text)
     with child(binary, "--", source, cwd=root) as proc:
-        xdo("windowactivate", "--sync", wait_window("^AirEdit"))
+        xdo("windowactivate", "--sync", wait_window(EDITOR_TITLE))
         time.sleep(.75)
         for nav, action, result in [
             (["ctrl+End"], "x", text + "x"),
@@ -629,7 +632,7 @@ def folded_edit(binary, report, root, dark=False):
     text = "# First\nCafé\n## Nested\n東京\n# Last\nFinal line"
     source.write_text(text)
     with child(binary, "--", source, cwd=root) as proc:
-        xdo("windowactivate", "--sync", wait_window("^AirEdit"))
+        xdo("windowactivate", "--sync", wait_window(EDITOR_TITLE))
         time.sleep(.75)
         for action, result in [("ctrl+v", "Pasted 東京"), ("Delete", ""), ("x", "x"),
                                ("menu", "Pasted 東京"), ("BackSpace", "")]:
@@ -668,7 +671,7 @@ def folded_clipboard(binary, report, root, dark=False):
     text = 'fn amount() {\n    let value = 73;\n    println!("東京 {}", value);\n}\n// end'
     source.write_text(text)
     with child(binary, "--", source, cwd=root) as proc:
-        xdo("windowactivate", "--sync", wait_window("^AirEdit"))
+        xdo("windowactivate", "--sync", wait_window(EDITOR_TITLE))
         time.sleep(.75)
         command("Toggle Automatic Clipboard History")
         command("Fold All Blocks")
@@ -726,7 +729,7 @@ def clipboard_history(binary, report, root, dark=False):
 
     with child(binary, "--", source, cwd=root) as proc:
         try:
-            xdo("windowactivate", "--sync", wait_window("^AirEdit"))
+            xdo("windowactivate", "--sync", wait_window(EDITOR_TITLE))
             time.sleep(.6)
             key("ctrl+a")
             key("ctrl+c")
@@ -804,7 +807,7 @@ def private_recovery(binary, report, root, dark=False):
                 assert private.encode() not in item.read_bytes(), item.name
 
     def activate():
-        xdo("windowactivate", "--sync", wait_window("^AirEdit"))
+        xdo("windowactivate", "--sync", wait_window(EDITOR_TITLE))
         time.sleep(.8)
 
     with child(binary, "--", path, cwd=root) as proc:
@@ -890,7 +893,7 @@ def git_review(binary, report, root, dark=False):
             time.sleep(.35)
 
         try:
-            win = wait_window("^AirEdit")
+            win = wait_window(EDITOR_TITLE)
             xdo("windowactivate", "--sync", win)
             time.sleep(.8)
             command("Git History")
@@ -976,7 +979,7 @@ def compare_json_branch(binary, report, root, dark=False):
         path.write_bytes(data)
     with child(binary, "--wait", "--", *files, cwd=root) as proc:
         try:
-            win = wait_window("^AirEdit")
+            win = wait_window(EDITOR_TITLE)
             xdo("windowactivate", "--sync", win)
             time.sleep(1)
             key("ctrl+p")
@@ -1027,7 +1030,7 @@ def compare_rules(binary, report, root, dark=False):
         path.write_text(text)
     with child(binary, "--wait", "--", *files, cwd=root):
         try:
-            win = wait_window("^AirEdit")
+            win = wait_window(EDITOR_TITLE)
             xdo("windowactivate", "--sync", win)
             time.sleep(1)
             key("ctrl+p")
@@ -1100,7 +1103,7 @@ def compare_saved_files(binary, report, root, dark=False, large=False):
     right.write_bytes(after)
     with child(binary, "--wait", "--", left, right, cwd=root) as proc:
         try:
-            win = wait_window("^AirEdit")
+            win = wait_window(EDITOR_TITLE)
             xdo("windowactivate", "--sync", win)
             time.sleep(1)
             key("ctrl+p")
@@ -1169,7 +1172,7 @@ def table_paste(binary, report, root, dark=False):
 
     with child(binary, "--wait", "--", path, cwd=root) as proc:
         try:
-            win = wait_window("^AirEdit")
+            win = wait_window(EDITOR_TITLE)
             xdo("windowactivate", "--sync", win)
             time.sleep(.8)
             command("Edit CSV or TSV as Table")

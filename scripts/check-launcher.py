@@ -9,6 +9,9 @@ import sys
 import tempfile
 import time
 
+# The main window is titled “<document> - AirEdit”, including for restored tabs.
+EDITOR_TITLE = r" - AirEdit$"
+
 project = Path(__file__).resolve().parents[1]
 
 
@@ -65,13 +68,13 @@ def linux(binary, root, files, env):
 
     def quit_window():
         win = subprocess.check_output(
-            ["xdotool", "search", "--sync", "--onlyvisible", "--name", "^AirEdit"],
+            ["xdotool", "search", "--sync", "--onlyvisible", "--name", EDITOR_TITLE],
             text=True, env=env, timeout=6).splitlines()[0]
         subprocess.run(["xdotool", "windowfocus", "--sync", win, "key", "ctrl+q"],
                        env=env, timeout=5, check=True)
         deadline = time.monotonic() + 6
         while time.monotonic() < deadline:
-            check = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^AirEdit"],
+            check = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", EDITOR_TITLE],
                                    env=env, stdout=subprocess.DEVNULL, timeout=3)
             if check.returncode == 1:
                 return

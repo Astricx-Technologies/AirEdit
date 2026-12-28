@@ -1,5 +1,8 @@
 #[cfg(target_os = "macos")]
 pub(crate) mod accessibility;
+#[cfg(windows)]
+#[path = "editor/windows_accessibility.rs"]
+pub(crate) mod accessibility;
 mod capture;
 mod closing;
 mod compare_jobs;
@@ -359,6 +362,10 @@ impl Editor {
             .spacing
             .set(session.view.line_spacing.clamp(0, 9));
         state.preferences.recover_json.set(session.recover_json);
+        state
+            .preferences
+            .ask_before_quit
+            .set(session.ask_before_quit);
         state.preferences.clip_history = state.ui.clips.setting();
         state.preferences.minimap.set(session.view.minimap);
         state.ui.set_minimap(session.view.minimap);
@@ -480,7 +487,12 @@ impl Editor {
             Message::OpenHex(path) => self.open_hex(path),
             Message::Inspect(id, event) => self.hex_event(id, event),
             Message::FileCompare(path, id) => self.compare_project_file(path, id),
-            Message::CopyPath(path) => app::copy(&path.to_string_lossy()),
+            Message::CopyPath(path) => app::copy(&file_menu::display_path(&path)),
+            Message::RevealPath(path) => {
+                if let Err(error) = file_menu::reveal(&path) {
+                    self.error("Could not show the file", error);
+                }
+            }
             Message::SelectComparison(path) => self.select_comparison(path),
             Message::FileTarget(path, intent) => self.file_target(path, intent),
             Message::Do(action) => self.action(action),
@@ -1076,6 +1088,7 @@ impl Editor {
                     | Action::ToggleIndent
                     | Action::CheckUpdates
                     | Action::ToggleUpdates
+                    | Action::ToggleQuitPrompt
                     | Action::ToggleJsonRecovery
                     | Action::ToggleClipboardHistory
                     | Action::TogglePairing
@@ -1370,6 +1383,10 @@ impl Editor {
                     self.toggle_writing();
                 }
                 let filter = action == Action::FilterFiles;
+                if self.root.is_some() && self.ui.window.w() < 774 {
+                    self.quick_open();
+                    return;
+                }
                 if self.root.is_none() {
                     self.choose_project_folder(filter);
                 } else {
@@ -1432,6 +1449,14 @@ impl Editor {
             Action::SelectLineEnding => self.choose_line_endings(),
             Action::CheckUpdates => self.check_updates(true),
             Action::ToggleUpdates => self.toggle_updates(),
+            Action::ToggleQuitPrompt => {
+                let pref = &self.preferences.ask_before_quit;
+                pref.set(!pref.get());
+                if let Some(page) = &mut self.settings_overlay {
+                    page.group.redraw();
+                }
+                self.schedule_checkpoint();
+            }
             Action::ToggleJsonRecovery => self.toggle_json_recovery(),
             Action::ToggleClipboardHistory => self.toggle_clip_history(),
             Action::IconLicenses => self.ui.show_icon_licenses(),
@@ -1765,15 +1790,36 @@ impl Editor {
             .sync_tab_dirty(self.active, self.documents[self.active].id, dirty)
         {
             self.tab_dirty = dirty;
+            self.update_caption();
             self.pane_names();
         } else {
             self.refresh_tabs();
         }
     }
 
+    fn update_caption(&mut self) {
+        let doc = &self.documents[self.active];
+        let name = if doc.private {
+            "Private tab"
+        } else {
+            &doc.name
+        };
+        let caption = format!(
+            "{}{} - AirEdit",
+            if self.tab_dirty { "• " } else { "" },
+            name
+        );
+        if self.ui.window.label() != caption {
+            self.ui.window.set_label(&caption);
+        }
+        self.ui
+            .recovered_draft(doc.recovered && !doc.private && self.tab_dirty);
+    }
+
     fn refresh_tabs(&mut self) {
         self.sync_file_watches();
         self.tab_dirty = self.is_tab_dirty(self.document());
+        self.update_caption();
         let labels = self.tab_labels();
         let differences = crate::ui::titles::differences(&labels);
         let tabs: Vec<_> = self
@@ -2213,6 +2259,7 @@ impl Editor {
             library: self.library.clone(),
             history_paused: self.history_paused,
             recover_json: self.preferences.recover_json.get(),
+            ask_before_quit: self.preferences.ask_before_quit.get(),
             updates: self.updater.preferences,
             workspaces: self.groups.clone(),
             recent_files: self.recent_files.clone(),

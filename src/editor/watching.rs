@@ -31,13 +31,18 @@ impl Target {
         !doc.private
             && self.id == doc.id
             && Some(&self.path) == doc.path.as_ref()
-            && self.expected == doc.stamp
+            && match (&self.expected, &doc.stamp) {
+                (Some(base), Some(active)) => base.same_baseline(active),
+                (None, None) => true,
+                _ => false,
+            }
     }
 }
 
 pub(crate) struct Report {
     target: Target,
     observed: std::io::Result<Option<DiskStamp>>,
+    unchanged_bytes: bool,
 }
 
 pub(super) struct Watch {
@@ -199,8 +204,20 @@ fn monitor(
             }
             metadata.as_ref().map(DiskStamp::from_metadata)
         });
+        let mut unchanged_bytes = false;
+        let observed = observed.and_then(|stamp| {
+            if stamp != target.expected
+                && let Some(expected) = &target.expected
+                && let Some(revised) = expected.reconcile(&target.path, stamp.as_ref())?
+            {
+                unchanged_bytes = true;
+                return Ok(Some(revised));
+            }
+            Ok(stamp)
+        });
         sender.send(Message::DiskChecked(Some(Box::new(Report {
             target,
+            unchanged_bytes,
             observed,
         }))));
     }
@@ -254,7 +271,11 @@ impl Editor {
             self.check_disk_changes();
         }
         let Some(report) = report else { return };
-        let Report { target, observed } = *report;
+        let Report {
+            target,
+            observed,
+            unchanged_bytes,
+        } = *report;
         let Some(doc) = self.documents.get(self.active) else {
             return;
         };
@@ -269,7 +290,10 @@ impl Editor {
                 } else {
                     self.disk_watch.missing.remove(&path);
                 }
-                if stamp == doc.stamp {
+                if unchanged_bytes || stamp == doc.stamp {
+                    if unchanged_bytes {
+                        self.documents[self.active].stamp = stamp;
+                    }
                     self.disk_watch.changed.remove(&path);
                 } else if self.disk_watch.changed.insert(path) {
                     self.ui.notice(if stamp.is_none() {

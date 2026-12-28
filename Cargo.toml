@@ -1,6 +1,6 @@
 [package]
 name = "airedit"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2024"
 rust-version = "1.89"
 description = "A compact desktop text editor for macOS, Windows, and Linux"
@@ -46,6 +46,10 @@ semver = { version = "1.0", default-features = false, features = ["std"] }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSRange", "NSLocale"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSRunningApplication", "NSWorkspace", "NSSpellChecker", "NSWindow", "NSResponder", "NSAppearance", "NSColorSpace", "NSView", "NSAccessibility", "NSAccessibilityConstants", "NSAccessibilityProtocols"] }
+
+[target.'cfg(windows)'.dependencies]
+accesskit = "0.21"
+accesskit_windows = "0.29"
 
 [target.'cfg(unix)'.dependencies]
 # Already locked through tempfile. Pin creation to a directory handle.

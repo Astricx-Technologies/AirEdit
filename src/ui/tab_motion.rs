@@ -213,8 +213,13 @@ impl Ui {
             let w = span.width - 2;
             if (slot.body.x(), slot.body.y(), slot.body.w(), slot.body.h()) != (x, 3, w, h) {
                 slot.body.resize(x, 3, w, h);
-                slot.close
-                    .resize(span.end() - TAB_CLOSE_OFFSET, 3 + (h - 22) / 2, 21, 22);
+                let size = if self.compact { 22 } else { 28 };
+                slot.close.resize(
+                    span.end() - TAB_CLOSE_OFFSET,
+                    (self.tab_height - size) / 2,
+                    size,
+                    size,
+                );
                 if !app::event_inside_widget(&slot.close) {
                     slot.close_hover.set(false);
                 }
@@ -278,7 +283,9 @@ impl Ui {
                     && self.tab_index_at(visible_x, 10) != Some(index))
                 || slot.body.x() != span.left
                 || slot.close.x() + TAB_CLOSE_OFFSET != span.end()
-                || slot.close.x() + 25 != slot.body.x() + slot.body.w()
+                || slot.close.x() + slot.close.w() > slot.body.x() + slot.body.w()
+                || slot.close.w() != if self.compact { 22 } else { 28 }
+                || slot.close.h() != slot.close.w()
                 || self.tab_index_at(close_x, slot.close.y() + 5)
                     != inside.contains(&close_x).then_some(index)
             {

@@ -374,11 +374,7 @@ pub fn create(
     let (mut group, mut paper) = start(window);
     surface(&mut paper, colors);
     let mut edit = button("Edit Cell", Some(Control::Edit), ButtonLook::Quiet, colors);
-    edit.set_tooltip(if cfg!(target_os = "macos") {
-        "Edit cell   ↩"
-    } else {
-        "Edit cell   Enter"
-    });
+    edit.set_tooltip(&format!("Edit cell   {}", crate::actions::shortcuts::ENTER));
     let mut copy = button("Copy", Some(Control::Copy), ButtonLook::Quiet, colors);
     copy.set_tooltip(&format!(
         "Copy selection   {}",
@@ -400,11 +396,10 @@ pub fn create(
         Action::Table,
     );
     let mut hint = themed_label(
-        if cfg!(target_os = "macos") {
-            "Double-click or press Return to edit"
-        } else {
-            "Double-click or press Enter to edit"
-        },
+        &format!(
+            "Double-click or press {} to edit",
+            crate::actions::shortcuts::ENTER
+        ),
         colors,
     );
     let mut cells = table();

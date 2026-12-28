@@ -210,7 +210,7 @@ impl GitView {
         self.data.borrow().active_file().is_none()
             && !self.stage.active()
             && self.data.borrow().target(0).is_none()
-            && self.status.label() == OPEN_HINT
+            && self.status.label() == OPEN_HINT.as_str()
     }
 
     pub(crate) fn focus_list(&mut self) {
@@ -232,7 +232,7 @@ impl GitView {
         fields.into_iter().chain(tables)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     pub(crate) fn focused_field(&self) -> Option<(&dyn InputExt, &'static str)> {
         if self.query.visible_r() && self.query.has_focus() {
             return Some((
@@ -250,7 +250,7 @@ impl GitView {
         None
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     pub(crate) fn focused_row(&self) -> Option<(usize, String)> {
         let (pane, table) = [&self.list, &self.files, &self.patch]
             .into_iter()
@@ -286,12 +286,15 @@ impl GitView {
                 let line = data.patch.lines.get(row)?;
                 let action = if !self.history && data.target(row).is_some() {
                     if data.active_file()?.staged {
-                        ", Shift Return to unstage hunk"
+                        format!(
+                            ", {} to unstage hunk",
+                            crate::actions::shortcuts::SHIFT_ENTER
+                        )
                     } else {
-                        ", Shift Return to stage hunk"
+                        format!(", {} to stage hunk", crate::actions::shortcuts::SHIFT_ENTER)
                     }
                 } else {
-                    ""
+                    String::new()
                 };
                 format!(
                     "Diff, {}{action}",

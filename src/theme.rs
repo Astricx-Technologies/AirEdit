@@ -92,6 +92,10 @@ impl Custom {
 }
 
 pub fn system() -> Theme {
+    #[cfg(windows)]
+    if high_contrast() {
+        return Theme::HighContrast;
+    }
     if prefers_dark() {
         Theme::Slate
     } else {
@@ -132,10 +136,18 @@ pub fn reduced_motion() -> bool {
 pub fn reduced_motion() -> bool {
     #[link(name = "user32")]
     unsafe extern "system" {
-        fn SystemParametersInfoW(action: u32, parameter: u32, value: *mut i32, flags: u32) -> i32;
+        fn SystemParametersInfoW(
+            action: u32,
+            parameter: u32,
+            value: *mut std::ffi::c_void,
+            flags: u32,
+        ) -> i32;
     }
-    let mut enabled = 1;
-    unsafe { SystemParametersInfoW(0x1042, 0, &mut enabled, 0) != 0 && enabled == 0 }
+    let mut enabled = 1_i32;
+    unsafe {
+        SystemParametersInfoW(0x1042, 0, std::ptr::addr_of_mut!(enabled).cast(), 0) != 0
+            && enabled == 0
+    }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -232,7 +244,53 @@ pub fn apply_window(window: &fltk::window::Window, theme: Theme) {
     native.setAppearance(NSAppearance::appearanceNamed(name).as_deref());
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn high_contrast() -> bool {
+    #[repr(C)]
+    struct Contrast {
+        size: u32,
+        flags: u32,
+        scheme: *mut u16,
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        #[link_name = "SystemParametersInfoW"]
+        fn query(action: u32, bytes: u32, data: *mut std::ffi::c_void, flags: u32) -> i32;
+    }
+    let mut info = Contrast {
+        size: size_of::<Contrast>() as u32,
+        flags: 0,
+        scheme: std::ptr::null_mut(),
+    };
+    // SPI_GETHIGHCONTRAST writes a caller-sized HIGHCONTRASTW.
+    unsafe {
+        query(0x42, info.size, std::ptr::addr_of_mut!(info).cast(), 0) != 0 && info.flags & 1 != 0
+    }
+}
+
+#[cfg(windows)]
+pub fn apply_window(window: &fltk::window::Window, theme: Theme) {
+    use fltk::prelude::*;
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: *mut std::ffi::c_void,
+            attribute: u32,
+            value: *const i32,
+            size: u32,
+        ) -> i32;
+    }
+    if !window.shown() {
+        return;
+    }
+    let dark = i32::from(matches!(theme, Theme::Slate | Theme::HighContrast));
+    // DWMWA_USE_IMMERSIVE_DARK_MODE. Older builds ignore unsupported attributes.
+    unsafe {
+        DwmSetWindowAttribute(window.raw_handle() as _, 20, &dark, size_of::<i32>() as u32);
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn apply_window(_window: &fltk::window::Window, _theme: Theme) {}
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]

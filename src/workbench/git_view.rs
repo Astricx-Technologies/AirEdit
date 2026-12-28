@@ -53,7 +53,9 @@ const COMMIT_ROW: i32 = 48;
 const CHANGE_ROW: i32 = 28;
 const PATCH_ROW: i32 = 20;
 
-const OPEN_HINT: &str = "Press Return to open the focused item.";
+use crate::actions::shortcuts::{ENTER, ESC};
+static OPEN_HINT: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| format!("Press {ENTER} to open the focused item."));
 
 impl ViewData {
     fn copy_commit_id(&self, row: usize, sender: app::Sender<Message>) {
@@ -113,7 +115,7 @@ impl GitView {
         let data = self.data.borrow();
         !self.busy
             && !data.patch.lines.is_empty()
-            && matches!(self.status.label().as_str(), "" | OPEN_HINT)
+            && matches!(self.status.label().as_str(), label if label.is_empty() || label == OPEN_HINT.as_str())
     }
 
     pub(crate) fn qa_branch(&mut self, select: bool) -> bool {
@@ -303,8 +305,9 @@ impl GitView {
             Event::Page(older) => {
                 let page = data.overview.page.as_ref()?;
                 if self.query.value() != page.query() {
-                    self.status
-                        .set_label("Press Return to apply the search before changing pages.");
+                    self.status.set_label(&format!(
+                        "Press {ENTER} to apply the search before changing pages."
+                    ));
                     return None;
                 }
                 let next = page.adjacent(older)?;
@@ -717,9 +720,9 @@ impl GitView {
             .as_deref()
             .map_or("", |page| change_filter::scope_hint(page, data.files.len()));
         let current = self.status.label();
-        if current == scope || current == OPEN_HINT {
+        if current == scope || current == OPEN_HINT.as_str() {
             let hint = if !data.filtering && target.is_none() && data.file.is_some() {
-                OPEN_HINT
+                OPEN_HINT.as_str()
             } else {
                 scope
             };
@@ -821,7 +824,7 @@ impl Page {
         ui::input_border(&mut query_border, &query, colors);
         let mut filter = if history {
             ui::input_hint(&mut query, "Search history…", false, colors);
-            query.set_tooltip("Search commit messages, then press Return");
+            query.set_tooltip(&format!("Search commit messages, then press {ENTER}"));
             query.set_trigger(fltk::enums::CallbackTrigger::EnterKeyAlways);
             query.set_callback(move |_| sender.send(Message::GitEvent(id, Event::Refresh)));
             None

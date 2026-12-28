@@ -825,9 +825,9 @@ impl Model {
             let label = match &snapshot.records {
                 Err(error) => error.clone(),
                 Ok(items) if items.is_empty() => "No differences by key".into(),
-                Ok(items) => index.map_or_else(
+                Ok(_) => index.map_or_else(
                     || "Select a changed value or use Previous and Next".into(),
-                    |i| items[i].label.clone(),
+                    |i| transfer::selection_summary(&snapshot, i),
                 ),
             };
             self.detail.set_label(&label);
@@ -2101,7 +2101,7 @@ impl CompareView {
         self.fields.iter().map(|input| input.as_base_widget())
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     pub(crate) fn focused_field(&self) -> Option<(&fltk::input::Input, String)> {
         let labels = ["JSON array path", "Unique record key", "Ignored fields"];
         self.fields.iter().zip(labels).find_map(|(field, label)| {
@@ -2112,7 +2112,7 @@ impl CompareView {
 
     // Scrolling can select a different hunk without moving either caret.
     // Resolve only that hunk, never the full report or the text of a record.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     pub(crate) fn accessible_change(&self, side: usize) -> String {
         if self.over_limit() {
             return "Comparison over limit".into();

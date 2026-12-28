@@ -302,6 +302,11 @@ impl Run {
                 editor.ui.qa_footer_checks()?;
                 eprintln!("PASS long and short branch, repeated Auto and tab hover");
                 let at = editor.ui.qa_wrap(false)?;
+                native::capture_wrap(
+                    &editor.ui.window,
+                    at,
+                    &self.capture.with_extension("wrap-off.png"),
+                )?;
                 native::click(&editor.ui.window, at)?;
             }
             1 => {
@@ -309,6 +314,11 @@ impl Run {
                     return Err("First wrap click did not enable wrapping".into());
                 }
                 let at = editor.ui.qa_wrap(true)?;
+                native::capture_wrap(
+                    &editor.ui.window,
+                    at,
+                    &self.capture.with_extension("wrap-on.png"),
+                )?;
                 native::click(&editor.ui.window, at)?;
             }
             2 => {
@@ -340,6 +350,22 @@ impl Run {
                     ));
                 }
                 eprintln!("PASS Command-wheel in and out");
+                let old = (editor.ui.window.w(), editor.ui.window.h());
+                for width in [768, 683, 500] {
+                    editor.ui.window.set_size(width, 540);
+                    editor.layout_window();
+                    editor.ui.qa_wrap(false)?;
+                    if !editor.ui.qa_editor_is_visible() || editor.ui.editor.w() < width - 100 {
+                        return Err(format!("Editor too narrow at {width}"));
+                    }
+                    native::capture(
+                        &editor.ui.window,
+                        &self.capture.with_extension(format!("{width}.png")),
+                    )?;
+                }
+                editor.ui.window.set_size(old.0, old.1);
+                editor.layout_window();
+                eprintln!("PASS narrow editor at 768, 683 and 500");
                 return Ok(true);
             }
         }

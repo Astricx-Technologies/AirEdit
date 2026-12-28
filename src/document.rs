@@ -25,6 +25,7 @@ pub struct Document {
     pub folds: crate::editor::FoldState,
     pub language: Option<String>,
     pub private: bool,
+    pub recovered: bool,
     pub review: Option<Box<crate::merge::Link>>,
     pub pinned: bool,
     pub read_only: bool,
@@ -101,6 +102,7 @@ impl Document {
             folds: Default::default(),
             language: None,
             private: false,
+            recovered: false,
             review: None,
             pinned: false,
             read_only: false,
@@ -174,6 +176,7 @@ impl Document {
             if draft.path.is_none() && draft.sheet.is_none() {
                 document.review = draft.review.take();
             }
+            document.recovered = true;
             document.path = draft.path;
             document.stamp = draft.stamp;
             document.format = draft.format;
@@ -295,6 +298,7 @@ impl Document {
             return;
         }
         self.review = None;
+        self.recovered = false;
         self.name = path_name(&path);
         self.path = Some(path);
         self.stamp = Some(stamp);

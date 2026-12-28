@@ -2,12 +2,26 @@
 //! up underneath the pointer when the footer sits against the screen edge.
 use super::*;
 
-pub(super) type Hint = Rc<Cell<Option<&'static str>>>;
+#[derive(Clone, Copy)]
+pub(super) enum Hint {
+    Indentation,
+    Wrap(bool),
+}
+
+impl Hint {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Indentation => "Change indentation",
+            Self::Wrap(true) => "Turn word wrap off",
+            Self::Wrap(false) => "Turn word wrap on",
+        }
+    }
+}
 
 pub(super) fn control(
     button: &mut Button,
     colors: &Colors,
-    hint: &Hint,
+    hint: &Rc<Cell<Option<Hint>>>,
     notice: &Frame,
     wrap: bool,
 ) {
@@ -19,12 +33,10 @@ pub(super) fn control(
         match event {
             Event::Enter => {
                 hover.set(true);
-                hint.set(Some(if !wrap {
-                    "Change indentation"
-                } else if button.value() {
-                    "Turn word wrap off"
+                hint.set(Some(if wrap {
+                    Hint::Wrap(button.value())
                 } else {
-                    "Turn word wrap on"
+                    Hint::Indentation
                 }));
                 notice.redraw();
             }
@@ -64,10 +76,6 @@ pub(super) fn control(
                 p.muted
             };
             Control::Wrap.draw((x + w / 2, y + h / 2), Size::Compact, p.theme, color, on);
-            if on {
-                d::set_draw_color(color);
-                appearance::fill_rounded(x + w / 2 - 5, y + h - 3, 10, 2, 1);
-            }
         } else {
             d::set_font(Font::Helvetica, 13);
             d::set_draw_color(p.ink);

@@ -1,6 +1,6 @@
 use super::*;
 use crate::buffer::Buffer;
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 use crate::editor::accessibility::Dialog;
 use fltk::{enums::Shortcut, text::TextDisplay, widget::Widget};
 
@@ -67,11 +67,11 @@ impl Ui {
             input.set_type(fltk::input::InputType::Multiline);
             input.set_wrap(true);
             input.resize(25, 43, width - 50, height - 102);
-            let mut hint = label(if cfg!(target_os = "macos") {
-                "⇧↩ New line     ↩ Apply"
-            } else {
-                "Shift+Enter  New line     Enter  Apply"
-            });
+            let mut hint = label(&format!(
+                "{}  New line     {}  Apply",
+                crate::actions::shortcuts::SHIFT_ENTER,
+                crate::actions::shortcuts::ENTER
+            ));
             hint.set_label_size(12);
             hint.set_label_color(p.muted);
             hint.resize(17, height - 41, width - 200, 28);
@@ -106,6 +106,8 @@ impl Ui {
             cancel.as_base_widget(),
             confirm.as_base_widget(),
         ];
+        #[cfg(windows)]
+        let prompt_buttons = [cancel.clone(), confirm.clone()];
         let mut field = input.clone();
         window.super_handle_first(false);
         window.handle(move |window, event| {
@@ -153,6 +155,9 @@ impl Ui {
             &mut window,
             #[cfg(target_os = "macos")]
             Dialog::new(title, field_label, Some(&input), self.private_tab),
+            #[cfg(windows)]
+            Dialog::new(title, field_label, Some(&input), self.private_tab)
+                .with_buttons(&prompt_buttons),
         );
         app::delete_widget(window);
         restore_focus();
@@ -172,22 +177,26 @@ impl Ui {
     }
 
     pub fn confirm_unsaved(&self, filename: &str, save_as: bool) -> SaveDecision {
+        let save = (
+            if save_as { "Save As…" } else { "Save" },
+            ButtonLook::Primary,
+        );
+        let discard = ("Don’t Save", ButtonLook::Destructive);
+        let cancel = ("Cancel", ButtonLook::Outline);
+        let (buttons, default, destructive) = if cfg!(windows) {
+            ([save, discard, cancel], 0, 1)
+        } else {
+            ([discard, cancel, save], 2, 0)
+        };
         match self.notice_dialog(
             "Save changes?",
             &format!("{filename}\n\nYour edits will be lost if you close without saving."),
             Control::Save,
-            &[
-                ("Don’t Save", ButtonLook::Destructive),
-                ("Cancel", ButtonLook::Outline),
-                (
-                    if save_as { "Save As…" } else { "Save" },
-                    ButtonLook::Primary,
-                ),
-            ],
-            2,
+            &buttons,
+            default,
         ) {
-            Some(0) => SaveDecision::Discard,
-            Some(2) => SaveDecision::Save,
+            Some(i) if i == destructive => SaveDecision::Discard,
+            Some(i) if i == default => SaveDecision::Save,
             _ => SaveDecision::Cancel,
         }
     }
@@ -295,12 +304,12 @@ impl Ui {
             );
         });
 
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         let accessibility = Dialog::new(
             title,
             detail,
             None,
-            self.private_tab && glyph != Control::Save,
+            self.private_tab && (cfg!(windows) || glyph != Control::Save),
         );
         let mut title = label(title);
         title.resize(text_x, DIALOG_MARGIN, text_width, title_height);
@@ -365,7 +374,7 @@ impl Ui {
         footer.resize(0, footer_y, width, actions_height);
         let choice = Rc::new(Cell::new(None));
         let mut buttons = Vec::with_capacity(actions.len());
-        let leading = usize::from(actions.len() == 3);
+        let leading = usize::from(!cfg!(windows) && actions.len() == 3);
         let right_width =
             widths[leading..].iter().sum::<i32>() + (actions.len() - leading - 1) as i32 * 8;
         let mut right_x = width - DIALOG_MARGIN - right_width;
@@ -403,6 +412,8 @@ impl Ui {
         window.resize(x, y, width, height);
         let mut order = vec![body.as_base_widget()];
         order.extend(buttons.iter().map(WidgetExt::as_base_widget));
+        #[cfg(windows)]
+        let accessibility = accessibility.with_buttons(&buttons);
         let mut initial_focus = buttons[default].clone();
         let mut default_button = initial_focus.clone();
         window.set_callback(dismiss_modal);
@@ -439,7 +450,7 @@ impl Ui {
         let _ = initial_focus.take_focus();
         wait_for_modal(
             &mut window,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(windows, target_os = "macos"))]
             accessibility,
         );
         Buffer::attach_display(&body, None);
@@ -496,9 +507,12 @@ fn dismiss_modal(window: &mut Window) {
     app::awake();
 }
 
-fn wait_for_modal(window: &mut Window, #[cfg(target_os = "macos")] mut accessibility: Dialog<'_>) {
+fn wait_for_modal(
+    window: &mut Window,
+    #[cfg(any(windows, target_os = "macos"))] mut accessibility: Dialog<'_>,
+) {
     while window.shown() {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         accessibility.update(window);
         if !app::wait() {
             break;

@@ -1,5 +1,31 @@
 # AirEdit release notes
 
+## 1.0.3
+
+### What changed
+
+- **Open and Save As** now start in the active file’s folder. Save As keeps the original filename, including names that begin with “Untitled”. The Files menu also includes Open File, Save and Save As.
+- **Synced files** can be saved again when a sync tool changes the timestamp or replaces a file with an identical copy. AirEdit still warns when the file contents have changed. Windows retries brief sharing conflicts.
+- **Recovery** identifies unsaved drafts in the status bar and shows the active document in the window title. To get a reminder before quitting, enable **Settings → Files & Encoding → Ask before quitting with unsaved edits**.
+- **Compare** previews the destination and the values that will change when you copy a difference. For example, compare CSV files by order ID to check a price before using Shift+F7 or Shift+F8.
+- **Editor controls** fit windows as narrow as 500 points. Word Wrap shows a curved arrow when enabled. Tab close buttons have more room, shortcut hints follow your platform, and you can reveal a file in your file manager from its tab.
+- **Windows** adds screen reader support for document text, selections and dialog controls. New profiles follow the system theme. The unsaved changes prompt puts Cancel on the right, and copied paths use familiar Windows notation. An optional Windows shortcut preset assigns Ctrl+P to Print and Ctrl+Shift+O to Quick Open.
+- **Windows and Linux** provide File, Edit, View and Help menus with Alt shortcuts.
+
+### Updating
+
+Choose **Check for Updates… → Download**. Save your work and quit AirEdit before installing. On macOS, drag AirEdit to Applications and replace the older copy.
+
+### Downloads
+
+| System | Choose a package | Installation guide |
+| --- | --- | --- |
+| macOS on Apple silicon | [DMG](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.3/AirEdit-macOS-arm64.dmg) | [macOS guide](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.3/AirEdit-macOS-Guide.pdf) |
+| Windows x64 | [Setup EXE](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.3/AirEdit-Windows-x64-Setup.exe) or [Portable ZIP](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.3/AirEdit-Windows-x64-Portable.zip) | [Windows guide](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.3/AirEdit-Windows-Guide.pdf) |
+| Linux x86-64 | [Debian package](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.3/AirEdit-Linux-amd64.deb) or [AppImage](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.3/AirEdit-Linux-x86_64.AppImage) | [Linux guide](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.3/AirEdit-Linux-Guide.pdf) |
+
+Compare your download against [SHA256SUMS.txt](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.3/SHA256SUMS.txt). Apple has not notarized this macOS build. The Windows packages are unsigned. Review the setup guide before opening your download.
+
 ## 1.0.2
 
 ### What changed

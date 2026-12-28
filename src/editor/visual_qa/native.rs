@@ -568,6 +568,23 @@ pub(in crate::editor) fn log_peak_rss(stage: &str) {
 pub(super) fn render(
     window: &impl WindowExt,
 ) -> Result<objc2::rc::Retained<objc2_app_kit::NSBitmapImageRep>, String> {
+    render_region(window, None)
+}
+
+// Capture the real control and its neighbours at the window's backing scale.
+pub(super) fn capture_wrap(
+    window: &impl WindowExt,
+    center: (i32, i32),
+    path: &Path,
+) -> Result<(), String> {
+    let rep = render_region(window, Some(center))?;
+    save_bitmap(&rep, path)
+}
+
+fn render_region(
+    window: &impl WindowExt,
+    center: Option<(i32, i32)>,
+) -> Result<objc2::rc::Retained<objc2_app_kit::NSBitmapImageRep>, String> {
     let app_window = native(window)?;
     if background() {
         check_inactive(app_window)?;
@@ -577,7 +594,18 @@ pub(super) fn render(
     // Keep the returned bitmap alive, but release temporary images per draw.
     objc2::rc::autoreleasepool(|_| {
         let view = app_window.contentView().ok_or("Missing content view")?;
-        let area = view.bounds();
+        let mut area = view.bounds();
+        if let Some((x, y)) = center {
+            let y = if view.isFlipped() {
+                f64::from(y)
+            } else {
+                area.size.height - f64::from(y)
+            };
+            area.origin.x = f64::from(x - 150);
+            area.origin.y = y - 13.;
+            area.size.width = 300.;
+            area.size.height = 26.;
+        }
         let rep = view
             .bitmapImageRepForCachingDisplayInRect(area)
             .ok_or("Missing image representation")?;

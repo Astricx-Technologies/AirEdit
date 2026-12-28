@@ -290,13 +290,15 @@ fn main() -> ExitCode {
         editor::visual_qa::native::isolate(&editor.ui.window);
     }
     startup_mark("editor ready");
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     let mut accessibility = editor::accessibility::Bridge::default();
     let mut page_timing = profile_startup && (opening > 0 || !paths.is_empty());
     for path in paths {
         sender.send(Message::OpenPath(path));
     }
     editor.update();
+    #[cfg(windows)]
+    accessibility.update(&editor);
     startup_mark("initial update");
     #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
     if let Some(qa) = &visual {
@@ -397,7 +399,7 @@ fn main() -> ExitCode {
             break;
         }
         editor.update();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         accessibility.update(&editor);
         #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
         if let Some(qa) = visual.as_mut() {

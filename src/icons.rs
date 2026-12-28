@@ -182,6 +182,7 @@ impl Control {
             Self::Ligatures => hugeicon!("Ligature"),
             Self::Motion => hugeicon!("Motion01"),
             Self::Minimap => hugeicon!("PanelRight"),
+            Self::Wrap if active => include_str!("../assets/icons/wrap-enabled.svg"),
             Self::Wrap => hugeicon!("LineWrap"),
             Self::Indent => hugeicon!("ListIndentIncrease"),
             Self::Pairing => hugeicon!("Brackets"),

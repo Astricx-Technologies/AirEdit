@@ -19,7 +19,9 @@ impl Field {
         ui::input_hint(query, "Filter changed files", false, colors);
         query.set_text_size(13);
         query.set_maximum_size(512);
-        query.set_tooltip("Filter by file or folder name. Return to browse, Escape to clear.");
+        query.set_tooltip(&format!(
+            "Filter by file or folder name. {ENTER} to browse, {ESC} to clear."
+        ));
         let mut icon = Frame::new(0, 0, 0, 0, None);
         let palette = colors.clone();
         icon.draw(move |frame| {

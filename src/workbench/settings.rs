@@ -27,13 +27,14 @@ pub struct SettingsState {
     pub capture_unavailable: Rc<Cell<bool>>,
     key_rows: Rc<RefCell<Vec<ShortcutRow>>>,
     update_hints: Rc<Cell<bool>>,
+    pub ask_before_quit: Rc<Cell<bool>>,
     pub recover_json: Rc<Cell<bool>>,
     pub clip_history: Rc<Cell<bool>>,
     pub update_status: Rc<Cell<&'static str>>,
     pub minimap: Rc<std::cell::Cell<bool>>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 impl SettingsState {
     pub(crate) fn accessible_label(&self, name: String) -> String {
         if let Some((color, _)) = ACCENTS.iter().find(|(_, label)| *label == name) {
@@ -75,6 +76,7 @@ impl SettingsState {
                 return format!("{name} {}", self.update_status.get());
             }
             "Check daily for updates" => Some(self.updates.get()),
+            QUIT_PROMPT => Some(self.ask_before_quit.get()),
             JSON_RECOVERY => Some(self.recover_json.get()),
             CLIP_HISTORY => Some(self.clip_history.get()),
             "Minimap" => Some(self.minimap.get()),
@@ -111,6 +113,7 @@ impl Default for SettingsState {
             capture_unavailable: Default::default(),
             key_rows: Default::default(),
             update_hints: Default::default(),
+            ask_before_quit: Default::default(),
             recover_json: Default::default(),
             clip_history: Default::default(),
             update_status: Default::default(),
@@ -176,6 +179,7 @@ const APPEARANCE: [(&str, Control); 10] = [
     ("Additional themes", Control::Palette),
 ];
 const CLIP_HISTORY: &str = "Automatic clipboard history";
+const QUIT_PROMPT: &str = "Ask before quitting with unsaved edits";
 const JSON_RECOVERY: &str = "Recover JSON Tools input";
 type OptionRow = (&'static str, Action, Control);
 const OPTIONS: [&[OptionRow]; NAV.len() - 1] = [
@@ -202,6 +206,7 @@ const OPTIONS: [&[OptionRow]; NAV.len() - 1] = [
         ),
         ("Open Folder…", Action::OpenFolder, Control::OpenFolder),
         (JSON_RECOVERY, Action::ToggleJsonRecovery, Control::Pairing),
+        (QUIT_PROMPT, Action::ToggleQuitPrompt, Control::Save),
         (
             CLIP_HISTORY,
             Action::ToggleClipboardHistory,
@@ -744,6 +749,10 @@ pub(super) fn create(
                             item.set_tooltip("Remember up to 20 copies and cuts from regular editor tabs in this window. Private tabs are excluded. Turn off to clear.");
                             Some((state.clip_history.clone(), "This window only. Excludes private tabs."))
                         }
+                        Action::ToggleQuitPrompt => {
+                            item.set_tooltip("Ask before leaving edits in recovery. Only Save writes changes to your files.");
+                            Some((state.ask_before_quit.clone(), "Confirm before leaving edits in recovery."))
+                        }
                         Action::ToggleJsonRecovery => {
                             item.set_tooltip("Store edited input locally and reopen it as an unsaved JSON tab after quitting or a crash. Output is excluded.");
                             Some((state.recover_json.clone(), "Keep edited input in local session drafts."))
@@ -1215,6 +1224,7 @@ pub(super) fn create(
                         if !matches!(
                             action,
                             Action::ToggleUpdates
+                                | Action::ToggleQuitPrompt
                                 | Action::ToggleJsonRecovery
                                 | Action::ToggleClipboardHistory
                         ) {

@@ -1,5 +1,6 @@
 use encoding_rs::{SHIFT_JIS, WINDOWS_1252};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
     fs::{self, File, Metadata},
@@ -8,6 +9,8 @@ use std::{
     time::SystemTime,
 };
 use tempfile::NamedTempFile;
+
+mod revision;
 
 pub const MAX_EDIT_BYTES: u64 = 128 * 1024 * 1024;
 
@@ -100,8 +103,10 @@ impl Format {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct DiskStamp {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    content: Option<[u8; 32]>,
     len: u64,
     modified: Option<SystemTime>,
     #[cfg(unix)]
@@ -114,6 +119,7 @@ impl DiskStamp {
         use std::os::unix::fs::MetadataExt;
 
         Self {
+            content: None,
             len: metadata.len(),
             modified: metadata.modified().ok(),
             #[cfg(unix)]
@@ -317,7 +323,7 @@ fn read_with_position(
             limit / (1024 * 1024)
         )));
     }
-    let stamp = DiskStamp::from_metadata(&metadata);
+    let mut stamp = DiskStamp::from_metadata(&metadata);
     // Folder scans, history and recovery must not walk ancestors for every
     // file. A restored file uses its recorded encoding and indentation.
     let (indent, fallback) = if matches!(mode, ReadMode::Editing) {
@@ -334,8 +340,17 @@ fn read_with_position(
     } else {
         PREPARE_AT
     };
-    let (text, format, position) =
-        read_text(file, metadata.len(), limit, decoder, offset, prepare_at)?;
+    // Hash only the raw bytes of editable documents, before decoding or EOL normalization.
+    let mut reader = revision::Reader::new(file, !matches!(mode, ReadMode::Snapshot));
+    let (text, format, position) = read_text(
+        &mut reader,
+        metadata.len(),
+        limit,
+        decoder,
+        offset,
+        prepare_at,
+    )?;
+    stamp.content = reader.finish();
     if DiskStamp::read(&path)?.as_ref() != Some(&stamp) {
         return Err(changed_while_opening());
     }
@@ -358,7 +373,7 @@ fn changed_while_opening() -> io::Error {
 }
 
 fn read_text(
-    file: File,
+    file: &mut impl Read,
     size: u64,
     limit: u64,
     decoder: Decoder,
@@ -372,8 +387,7 @@ fn read_text(
             None | Some(Encoding::Utf8 | Encoding::Utf8Bom)
         )
     {
-        let mut file = file;
-        return prepared::Prepared::read(&mut file, size as usize, decoder, offset);
+        return prepared::Prepared::read(file, size as usize, decoder, offset);
     }
     // Leave space for the terminator on the standard toolkit path.
     let mut bytes = Vec::with_capacity(size as usize + 1);
@@ -685,9 +699,15 @@ pub(crate) fn save_blocks<S: AsRef<str>>(
     format: Format,
     private: bool,
 ) -> io::Result<DiskStamp> {
-    write_stream(path, expected, private, |output| {
+    let mut digest = Sha256::new();
+    let file = persist_stream(path, expected, private, true, |file| {
+        let mut output = |bytes: &[u8]| -> io::Result<()> {
+            file.write_all(bytes)?;
+            digest.update(bytes);
+            Ok(())
+        };
         // A BOM belongs to the file, even when the first block is empty.
-        output.write_all(format.bom())?;
+        output(format.bom())?;
         if !matches!(format.encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
             // Each input is valid UTF-8. All supported legacy encodings are
             // stateless across scalar boundaries, including Shift JIS.
@@ -701,7 +721,7 @@ pub(crate) fn save_blocks<S: AsRef<str>>(
                         cut -= 1;
                     }
                     let bytes = encode(&rest[..cut], format)?;
-                    output.write_all(&bytes[bom..])?;
+                    output(&bytes[bom..])?;
                     rest = &rest[cut..];
                 }
             }
@@ -713,7 +733,7 @@ pub(crate) fn save_blocks<S: AsRef<str>>(
             let part = part?;
             let mut rest = part.as_ref();
             if format.line_ending == LineEnding::Lf {
-                output.write_all(rest.as_bytes())?;
+                output(rest.as_bytes())?;
                 continue;
             }
             while !rest.is_empty() {
@@ -731,16 +751,15 @@ pub(crate) fn save_blocks<S: AsRef<str>>(
                     chunk = &chunk[index + 1..];
                 }
                 block.push_str(chunk);
-                output.write_all(block.as_bytes())?;
+                output(block.as_bytes())?;
             }
         }
         Ok(())
     })?;
-    saved_stamp(path)
-}
-
-fn saved_stamp(path: &Path) -> io::Result<DiskStamp> {
-    DiskStamp::read(path)?.ok_or_else(|| invalid("The saved file disappeared."))
+    // Bind the fingerprint to our own handle, never a racing replacement at path.
+    let mut stamp = DiskStamp::from_metadata(&file.metadata()?);
+    stamp.content = Some(digest.finalize().into());
+    Ok(stamp)
 }
 
 pub fn save(
@@ -767,6 +786,16 @@ pub(crate) fn write_stream(
     private: bool,
     write: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<()> {
+    persist_stream(path, expected, private, false, write).map(drop)
+}
+
+fn persist_stream(
+    path: &Path,
+    expected: Option<&DiskStamp>,
+    private: bool,
+    allow_retouch: bool,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<File> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -779,46 +808,46 @@ pub(crate) fn write_stream(
             .set_permissions(fs::metadata(path)?.permissions())?;
     }
     temporary.as_file().sync_all()?;
-    #[cfg(windows)]
-    if private && let Some(stamp) = expected {
-        return replace_checkpoint(temporary, path, stamp, std::thread::sleep);
+    if let Some(stamp) = expected {
+        return replace_checked(
+            temporary,
+            path,
+            stamp,
+            allow_retouch && !private,
+            std::thread::sleep,
+        );
     }
-    if DiskStamp::read(path)?.as_ref() != expected {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "The file changed on disk. Your edits are still open.",
-        ));
-    }
-    if expected.is_some() {
-        temporary.persist(path)?;
-    } else {
-        temporary.persist_noclobber(path)?;
-    }
-    Ok(())
+    Ok(temporary.persist_noclobber(path)?)
 }
 
-// A Windows reader without FILE_SHARE_DELETE can briefly prevent an atomic
-// checkpoint rename. Retain the completed temporary file and check the
-// original revision before each attempt. Never unlink the old checkpoint.
-#[cfg(windows)]
-fn replace_checkpoint(
+// Sharing violations can be transient while a sync client reads the file.
+// Revalidate before *every* attempt and never unlink the old file.
+fn replace_checked(
     mut pending: NamedTempFile,
     path: &Path,
     stamp: &DiskStamp,
+    allow_retouch: bool,
     mut pause: impl FnMut(std::time::Duration),
-) -> io::Result<()> {
+) -> io::Result<File> {
     let mut delays = [5, 10, 20, 40, 80].into_iter();
+    let mut current = stamp.clone();
     loop {
-        if DiskStamp::read(path)?.as_ref() != Some(stamp) {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "The file changed on disk. Your edits are still open.",
-            ));
+        let observed = DiskStamp::read(path)?;
+        if observed.as_ref() != Some(&current) {
+            if allow_retouch && let Some(revised) = current.reconcile(path, observed.as_ref())? {
+                current = revised;
+            } else {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "The file changed on disk. Your edits are still open.",
+                ));
+            }
         }
         match pending.persist(path) {
-            Ok(_) => return Ok(()),
+            Ok(file) => return Ok(file),
             Err(err) => {
-                if matches!(err.error.raw_os_error(), Some(5 | 32 | 33))
+                if cfg!(windows)
+                    && matches!(err.error.raw_os_error(), Some(5 | 32 | 33))
                     && let Some(ms) = delays.next()
                 {
                     pending = err.file;
@@ -857,7 +886,7 @@ mod tests {
             );
             let mut pending = NamedTempFile::new_in(dir.path()).unwrap();
             pending.write_all(b"new").unwrap();
-            let result = replace_checkpoint(pending, &path, &stamp, |_| {
+            let result = replace_checked(pending, &path, &stamp, false, |_| {
                 drop(reader.take().unwrap());
                 assert_eq!(fs::read(&path).unwrap(), b"old");
                 if conflict {

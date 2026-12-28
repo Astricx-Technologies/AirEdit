@@ -23,7 +23,11 @@ impl NameBar {
         field.set_text_size(13);
         let mut accept = appearance::button("", Some(Control::Check), ButtonLook::Quiet, colors);
         let mut cancel = appearance::button("", Some(Control::Close), ButtonLook::Quiet, colors);
-        name_icon_button(&mut accept, "Create", "Create   ↵");
+        name_icon_button(
+            &mut accept,
+            "Create",
+            &format!("Create   {}", crate::actions::shortcuts::ENTER),
+        );
         name_icon_button(&mut cancel, "Cancel", "Cancel   Esc");
         let serial = Rc::new(Cell::new(0));
         let key = serial.clone();
@@ -170,7 +174,7 @@ impl NameBar {
         self.target.is_some() && serial == self.serial.get()
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     pub(in crate::ui) fn focused_name(&self) -> Option<(&Input, String)> {
         if !self.field.has_focus() || !self.field.visible_r() {
             return None;

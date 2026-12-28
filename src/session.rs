@@ -19,10 +19,10 @@ const BUFFER_LIMIT: u64 = 32 * 1024 * 1024;
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub enum Theme {
-    #[default]
     White,
     Slate,
     HighContrast,
+    #[default]
     System,
     Custom,
 }
@@ -53,9 +53,13 @@ pub enum Profile {
     Native,
     Notepad,
     Sublime,
+    Windows,
 }
 
 impl Profile {
+    #[cfg(target_os = "windows")]
+    pub const ALL: [Self; 4] = [Self::Native, Self::Notepad, Self::Sublime, Self::Windows];
+    #[cfg(not(target_os = "windows"))]
     pub const ALL: [Self; 3] = [Self::Native, Self::Notepad, Self::Sublime];
 
     pub fn label(self) -> &'static str {
@@ -63,6 +67,7 @@ impl Profile {
             Self::Native => "Native",
             Self::Notepad => "Notepad++",
             Self::Sublime => "Sublime Text",
+            Self::Windows => "Windows (Ctrl+P prints)",
         }
     }
 }
@@ -152,6 +157,7 @@ pub struct Session<T = String> {
     pub workspaces: Vec<Workspace>,
     pub history_paused: bool,
     pub recover_json: bool,
+    pub ask_before_quit: bool,
     pub updates: crate::updates::Preferences,
 }
 
