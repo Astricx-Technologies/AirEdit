@@ -1,0 +1,26 @@
+{
+  "name": "Parchment",
+  "base": "light",
+  "colors": {
+    "background": "#FFFAF0",
+    "chrome": "#F4EAD8",
+    "text": "#302E2A",
+    "muted": "#675F52",
+    "border": "#D8CAB0",
+    "accent": "#8A4318",
+    "selection": "#F7DCB3",
+    "active_line": "#F8EFDE",
+    "find": "#FFE598",
+    "removed": "#FCD3C7",
+    "syntax": [
+      "#302E2A",
+      "#8A3517",
+      "#246341",
+      "#756042",
+      "#134D77",
+      "#73306A",
+      "#85511B",
+      "#066258"
+    ]
+  }
+}

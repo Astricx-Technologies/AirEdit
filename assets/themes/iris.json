@@ -1,0 +1,26 @@
+{
+  "name": "Iris",
+  "base": "dark",
+  "colors": {
+    "background": "#1C1929",
+    "chrome": "#272238",
+    "text": "#F4EFFF",
+    "muted": "#BBB2D3",
+    "border": "#504861",
+    "accent": "#CBB0FF",
+    "selection": "#4C386A",
+    "active_line": "#312A45",
+    "find": "#67521F",
+    "removed": "#653444",
+    "syntax": [
+      "#F4EFFF",
+      "#CFAFFF",
+      "#99E4CB",
+      "#B1A5C8",
+      "#89D6FF",
+      "#FFBD91",
+      "#FFE18D",
+      "#F6ABCD"
+    ]
+  }
+}

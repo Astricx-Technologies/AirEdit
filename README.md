@@ -4,6 +4,7 @@
 <p align="center">
   <a href="https://astricx.com/airedit/"><strong>Website</strong></a> ·
   <a href="https://github.com/Astricx-Technologies/AirEdit/releases"><strong>Releases</strong></a> ·
+  <a href="docs/README.md">Start here</a> ·
   <a href="docs/guide.md">User guide</a> ·
   <a href="docs/guide.md#keyboard-shortcuts">Shortcuts</a> ·
   <a href="CHANGELOG.md">Release notes</a> ·
@@ -16,6 +17,8 @@ AirEdit brings matching lines from many files into a single editable tab. Fix a 
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/workspace-slate.png">
   <img src="docs/images/workspace-white.png" width="1180" alt="AirEdit with a project tree, syntax highlighting and tabs for Java, SQL, Python and Rust">
 </picture>
+
+[Open a large log](docs/large-files.md) · [Choose or create a theme](docs/themes.md) · [Switch editors](docs/switching.md) · [Performance measurements](docs/performance.md)
 
 ## Download
 
