@@ -1,5 +1,28 @@
 # AirEdit release notes
 
+## 1.0.2
+
+### What changed
+
+- **Open Recent** opens a searchable list of up to 40 files across folders. Find it in the Files sidebar menu, Commands or the macOS File menu. Open files keep their unsaved edits. Private tabs stay out of the list.
+- **Mac menus** group formatting, indentation, macros and other related commands. Choose **Edit → Format** to format a document, selection, JSON, SQL or XML. Existing shortcuts still work.
+- **Tables** give long row and column counts room in the status bar. Row numbers scale to fit and counts refresh after edits and undo.
+- **Mac installation** uses a clearer drag-to-Applications layout and a first-open guide.
+
+### Updating
+
+Choose **Check for Updates… → Download**. Save your work and quit AirEdit before installing. On macOS, drag AirEdit to Applications and replace the older copy.
+
+### Downloads
+
+| System | Choose a package | Installation guide |
+| --- | --- | --- |
+| macOS on Apple silicon | [DMG](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.2/AirEdit-macOS-arm64.dmg) | [macOS guide](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.2/AirEdit-macOS-Guide.pdf) |
+| Windows x64 | [Setup EXE](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.2/AirEdit-Windows-x64-Setup.exe) or [Portable ZIP](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.2/AirEdit-Windows-x64-Portable.zip) | [Windows guide](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.2/AirEdit-Windows-Guide.pdf) |
+| Linux x86-64 | [Debian package](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.2/AirEdit-Linux-amd64.deb) or [AppImage](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.2/AirEdit-Linux-x86_64.AppImage) | [Linux guide](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.2/AirEdit-Linux-Guide.pdf) |
+
+Compare your download against [SHA256SUMS.txt](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.2/SHA256SUMS.txt). Apple has not notarized this macOS build. The Windows packages are unsigned. Review the setup guide before opening your download.
+
 ## 1.0.1
 
 AirEdit 1.0.1 makes larger spreadsheets easier to edit and brings common controls closer to your document.

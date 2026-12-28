@@ -17,7 +17,7 @@ The sole code owner cannot approve their own pull request. Their changes stay pe
 
 | Platform | Installer | Additional checks |
 | --- | --- | --- |
-| macOS on Apple silicon | `AirEdit-macOS-arm64.dmg` | Verify the disk image and bundle signature. Check that dragging into Applications works. |
+| macOS on Apple silicon | `AirEdit-macOS-arm64.dmg` | Verify the disk image and bundle signature. Open the final read-only DMG in Finder with the path and status bars visible. Confirm the arrow connects the app and Applications, the entire help panel and all four labels fit without scrolling, and dragging into Applications works. |
 | Windows x64 | `AirEdit-Windows-x64-Setup.exe` | Check the per-user installation, Start menu, Open with and uninstall. |
 | Windows x64 portable | `AirEdit-Windows-x64-Portable.zip` | Extract the ZIP, open the top-level AirEdit.exe, then close, move the folder and verify session recovery. |
 | Linux x86-64 | `AirEdit-Linux-amd64.deb` | Check package dependencies on a compatible Debian or Ubuntu desktop, the menu entry and X11 or XWayland launch. |

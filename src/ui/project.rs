@@ -218,6 +218,7 @@ impl Project {
                 return;
             };
             let entries = [
+                ("Open Recent…", Control::History, Action::OpenRecent),
                 ("Open Folder…", Control::OpenFolder, Action::OpenFolder),
                 ("Close Folder", Control::Close, Action::CloseFolder),
             ];

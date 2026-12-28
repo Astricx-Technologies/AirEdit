@@ -242,6 +242,7 @@ pub struct Ui {
     tabs_background: Frame,
     footer: Frame,
     status: Frame,
+    tool_status_width: Option<i32>,
     private_tab: bool,
     no_recovery: bool,
     transfer_hint: Option<TransferHint>,
@@ -1667,6 +1668,7 @@ impl Ui {
             tabs_background,
             footer,
             status,
+            tool_status_width: None,
             private_tab: false,
             no_recovery: false,
             transfer_hint: None,
@@ -2890,15 +2892,31 @@ impl Ui {
         // longer encodings room without moving the controls to their right.
         let encoding_width = (d::width(&self.encoding.label()).ceil() as i32 + 14).max(72);
         let metadata_extra = extra + encoding_width - 72;
+        let paged = self.large_mode && self.language.label() == "Large File";
+        // Reclaim the hidden indentation control next to the language menu.
+        let freed = if paged || self.tool_status_width.is_some() {
+            80
+        } else {
+            0
+        };
+        let metadata_width = 313 + metadata_extra - freed;
         let wrap_width = if self.wrap_status.visible() { 32 } else { 0 };
-        let compact = width - metadata_extra - wrap_width < 884;
+        // Let wide tool summaries borrow space from the notice and branch
+        // before compacting any of the controls on the right.
+        let position_width = if paged {
+            226
+        } else {
+            self.tool_status_width.unwrap_or(146)
+        };
+        let reserved = metadata_width + wrap_width + 6 + position_width;
+        let compact = width - reserved < 419;
         let update_width = if compact { 89 } else { 151 };
         let mut notice_left = 47;
         if self.branch.visible() {
             let reserved = if self.language.label().is_empty() {
                 220
             } else {
-                465 + metadata_extra + wrap_width
+                reserved
             } + if self.update_notice.visible() {
                 update_width + 6
             } else {
@@ -2929,15 +2947,12 @@ impl Ui {
         }
         // Paged files have no indentation menu. Give that space to the
         // caret's disk offset and keep the encoding next to the file type.
-        let paged = self.large_mode && self.language.label() == "Large File";
-        let freed = if paged { 80 } else { 0 };
         let offset_room = if paged {
             (width - notice_left - 529 - metadata_extra).clamp(0, 92)
         } else {
             0
         };
-        let status_left =
-            (width - 465 - metadata_extra - offset_room - wrap_width).max(notice_left + 6);
+        let status_left = (width - reserved - offset_room).max(notice_left + 6);
         self.notice.resize(
             notice_left,
             bottom + 1,
@@ -2957,7 +2972,7 @@ impl Ui {
                 .resize(right - status_width, bottom + 1, status_width, FOOTER - 2);
             return;
         }
-        let encoding_left = width - 313 - metadata_extra + freed;
+        let encoding_left = width - metadata_width;
         self.wrap_status
             .resize(encoding_left - 32, bottom + 2, 29, 25);
         self.status.resize(
@@ -3131,8 +3146,19 @@ impl Ui {
         if self.split && !self.workbench_active {
             self.pane_headers[self.right_pane as usize].set_position(position);
         }
-        if self.status.label() != position {
+        let previous_width = self.tool_status_width;
+        let changed = self.status.label() != position;
+        if changed {
             self.status.set_label(position);
+        }
+        // Measure tool summaries after indexing or editing. Only tools without
+        // indentation controls may use that space. Keep typing unmeasured.
+        let tool = self.workbench_active && self.indent_rules.is_none() && !language.is_empty();
+        if changed || tool != previous_width.is_some() {
+            self.tool_status_width = tool.then(|| {
+                d::set_font(self.status.label_font(), self.status.label_size());
+                d::width(position).ceil() as i32 + 8
+            });
         }
         let encoding_changed = self.encoding.label() != encoding;
         if encoding_changed {
@@ -3145,7 +3171,7 @@ impl Ui {
         if language_changed {
             self.language.set_label(language);
         }
-        if encoding_changed || language_changed {
+        if encoding_changed || language_changed || self.tool_status_width != previous_width {
             self.layout_footer(self.window.w(), self.footer.y());
             appearance::redraw_region(&self.footer, 0);
         }
@@ -4213,7 +4239,7 @@ pub(crate) fn action_icon(action: Action) -> Control {
             Control::Keyboard
         }
         CloseFolder | Close | CloseOthers | CloseRight | Quit | HideFind => Control::Close,
-        ReopenTab | Timeline | LocalHistory | ToggleHistory => Control::History,
+        OpenRecent | ReopenTab | Timeline | LocalHistory | ToggleHistory => Control::History,
         Undo | UndoLines | UndoBatch => Control::Undo,
         Redo => Control::Redo,
         NextMatch | MoveLineDown => Control::Down,

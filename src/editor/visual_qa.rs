@@ -4795,7 +4795,14 @@ impl Run {
                 editor.move_cursor(80);
                 editor.ui.window.iconize();
             }
-            "table" | "table-range" | "table-paste" => {
+            "table" | "table-range" | "table-paste" | "table-compact" => {
+                if self.state == "table-compact" {
+                    editor.ui.window.set_size(790, 425);
+                    editor
+                        .ui
+                        .set_branch(Some("feature/workspace/review-imported-customer-orders"));
+                    editor.ui.update_available(true);
+                }
                 editor.open_draft("Shipments.csv".into(),"Tracking,Destination,Weight (kg),Price,Status\nAE-1001,New York,51.4,470,Delivered\nAE-1002,Delhi,12.5,165,In transit\nAE-1003,Paris,38.7,210,Pending\nAE-1004,London,87.0,510,In transit");
                 let source = editor.active;
                 let before = editor.document().buffer.text();
@@ -5121,10 +5128,11 @@ impl Run {
                         ("Format SQL", "⌃⇧Q"),
                         ("Format JSON", "⌃⇧J"),
                         ("Format XML", "⌃⇧X"),
-                        ("Change Indentation…", "⌃⇧I"),
                     ] {
-                        native::check_menu_key("Edit", label, key)?;
+                        native::check_menu_key("Edit/Format", label, key)?;
                     }
+                    native::check_menu_key("Edit/Indentation", "Change Indentation…", "⌃⇧I")?;
+                    native::check_menu_layout()?;
                 }
                 editor.activate(2);
                 editor.action(Action::Commands);
@@ -5541,6 +5549,67 @@ impl Run {
                 eprintln!(
                     "Six query handlers with Return {:.2} ms",
                     started.elapsed().as_secs_f64() * 1000.
+                );
+            }
+            "recent" => {
+                use super::palette::Choice;
+                editor.recent_files.clear();
+                editor.action(Action::OpenRecent);
+                if editor.selected_choice().is_some() {
+                    return Err("Empty recents showed indexed files".into());
+                }
+                editor.close_palette();
+                let path = editor.documents[3]
+                    .path
+                    .clone()
+                    .ok_or("Missing dirty fixture")?;
+                let duplicate = self
+                    .root
+                    .with_file_name("second-project")
+                    .join("processor.py");
+                editor.remember_file(&path);
+                editor.remember_file(&duplicate);
+                editor.remember_file(&duplicate);
+                editor.action(Action::OpenRecent);
+                if !matches!(editor.selected_choice(), Some(Choice::Path(p)) if p == &duplicate)
+                    || editor.recent_files.len() != 2
+                {
+                    return Err(
+                        "Recent files lost order, deduplication or cross-folder results".into(),
+                    );
+                }
+                editor.ui.palette_input.set_value("second-project");
+                editor.refresh_palette(true);
+                if !matches!(editor.selected_choice(), Some(Choice::Path(p)) if p == &duplicate) {
+                    return Err("Could not filter recent files by folder".into());
+                }
+                // Press Return before the text-change notification arrives.
+                let text = editor.documents[3].buffer.text();
+                let folder = self
+                    .root
+                    .file_name()
+                    .ok_or("No fixture folder")?
+                    .to_string_lossy();
+                editor
+                    .ui
+                    .palette_input
+                    .set_value(&format!("{folder}/processor.py"));
+                editor.pick_palette(usize::MAX);
+                if editor.active != 3
+                    || !editor.document().dirty()
+                    || editor.document().buffer.text() != text
+                    || editor.recent_files.first() != Some(&path)
+                    || editor.documents.len() != 5
+                {
+                    return Err("Open Recent failed to reuse the dirty tab".into());
+                }
+                for i in [4, 1, 2, 0, 3] {
+                    let path = editor.documents[i].path.clone().ok_or("Missing fixture")?;
+                    editor.remember_file(&path);
+                }
+                editor.action(Action::OpenRecent);
+                eprintln!(
+                    "PASS recent files isolation, cross-folder search, ordering and unsaved edits"
                 );
             }
             "quick" => {

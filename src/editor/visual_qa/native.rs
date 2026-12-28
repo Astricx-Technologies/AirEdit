@@ -646,16 +646,53 @@ fn check_quick_open_key(expected: &str) -> Result<(), String> {
     check_menu_key("View", "Quick Open", expected)
 }
 
-pub(super) fn check_menu_key(section: &str, label: &str, expected: &str) -> Result<(), String> {
-    use objc2_app_kit::NSApplication;
+pub(super) fn menu_section(
+    path: &str,
+) -> Result<objc2::rc::Retained<objc2_app_kit::NSMenu>, String> {
     let mtm = objc2::MainThreadMarker::new().ok_or("No main thread")?;
-    let menu = NSApplication::sharedApplication(mtm)
+    let mut menu = NSApplication::sharedApplication(mtm)
         .mainMenu()
         .ok_or("No AppKit menu")?;
-    let view = menu
-        .itemWithTitle(&NSString::from_str(section))
-        .and_then(|entry| entry.submenu())
-        .ok_or_else(|| format!("Missing native {section} menu"))?;
+    for section in path.split('/') {
+        menu = menu
+            .itemWithTitle(&NSString::from_str(section))
+            .and_then(|entry| entry.submenu())
+            .ok_or_else(|| format!("Missing native {path} menu"))?;
+    }
+    Ok(menu)
+}
+
+pub(super) fn check_menu_layout() -> Result<(), String> {
+    use crate::actions::menu::layout::{DIVIDERS, ITEMS};
+    for path in ITEMS
+        .iter()
+        .map(|&(path, _)| path)
+        .chain(DIVIDERS.iter().copied())
+    {
+        let (section, label) = path.rsplit_once('/').ok_or("Invalid menu path")?;
+        let menu = menu_section(section)?;
+        let i = menu.indexOfItemWithTitle(&NSString::from_str(label));
+        if i < 0 {
+            return Err(format!("Missing native menu item {path}"));
+        }
+        let divider = i + 1 < menu.numberOfItems()
+            && menu
+                .itemAtIndex(i + 1)
+                .is_some_and(|item| item.isSeparatorItem());
+        if DIVIDERS.contains(&path) != divider {
+            return Err(format!("Unexpected separator layout after {path}"));
+        }
+    }
+    eprintln!(
+        "PASS AppKit menu with {} commands and {} separators",
+        ITEMS.len(),
+        DIVIDERS.len()
+    );
+    Ok(())
+}
+
+pub(super) fn check_menu_key(section: &str, label: &str, expected: &str) -> Result<(), String> {
+    let view = menu_section(section)?;
     let item = view
         .itemWithTitle(&NSString::from_str(label))
         .ok_or_else(|| format!("Missing native {label}"))?;
