@@ -980,10 +980,7 @@ impl Editor {
         } else {
             self.save_label(index)
         };
-        let save_as = doc.path.is_none()
-            && !self.page_edits.contains_key(&doc.id)
-            && !self.folder_state.sheets.contains_key(&doc.id);
-        match self.ui.confirm_unsaved(&name, save_as) {
+        match self.ui.confirm_unsaved(&name) {
             crate::ui::SaveDecision::Save => {
                 self.save_document(index, false, after(self));
                 false

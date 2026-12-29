@@ -7,7 +7,7 @@ Open Commands (⇧⌘P or Ctrl+Shift+P) and run **Change Theme**. **System** fol
 ## Import a palette
 
 1. Save [Harbor](../assets/themes/harbor.json), [Parchment](../assets/themes/parchment.json) or [Iris](../assets/themes/iris.json) as a JSON file. On GitHub, use **Download raw file**.
-2. Choose **Import Custom Theme** and select the file. AirEdit 1.0.5 remembers up to 16 imported themes. Keep the original JSON if you want to use it in another installation.
+2. Choose **Import Custom Theme** and select the file. AirEdit 1.0.6 remembers up to 16 imported themes. Keep the original JSON if you want to use it in another installation.
 3. Check a comment, a selected word, a Find result and removed lines in Compare. Change back to a built-in theme at any time.
 
 ## Create a variation

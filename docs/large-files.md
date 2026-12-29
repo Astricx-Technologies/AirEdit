@@ -23,7 +23,7 @@ Choose **Follow Log File…** and filter by text or regex. Turn off **Follow lat
 
 ## Limits by operation
 
-These are AirEdit 1.0.5 limits. MiB and KiB are binary units. A GB in the examples is 1,000,000,000 bytes.
+These are AirEdit 1.0.6 limits. MiB and KiB are binary units. A GB in the examples is 1,000,000,000 bytes.
 
 | Operation | Scope |
 | --- | --- |

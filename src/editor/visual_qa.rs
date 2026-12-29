@@ -400,6 +400,13 @@ impl Run {
             self.setup_trackpad(editor);
             return Ok(());
         }
+        if self.state == "paste-table" {
+            editor.set_theme(self.theme);
+            editor.ui.window.set_size(720, 480);
+            editor.open_draft("Notes.txt".into(), "");
+            self.schedule_tick(editor);
+            return Ok(());
+        }
         if self.state == "data-lens" {
             editor.set_theme(self.theme);
             editor.open_draft("orders.json".into(), "");
@@ -674,6 +681,7 @@ impl Run {
         if matches!(
             self.state.as_str(),
             "tab-switch"
+                | "tab-new"
                 | "tab-overflow"
                 | "tab-drag"
                 | "tab-motion"
@@ -1098,6 +1106,9 @@ impl Run {
         #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
         if self.is_transfer_test() {
             return self.check_transfer_test(editor);
+        }
+        if self.state == "paste-table" {
+            return self.check_paste_table(editor);
         }
         if self.state == "data-lens" {
             use crate::workbench::lens::Event;
@@ -1701,6 +1712,7 @@ impl Run {
                 "warning-duplicate"
                     | "warning-long"
                     | "warning-private"
+                    | "warning-untitled"
                     | "warning-detail"
                     | "prompt-keys"
             ) {
@@ -1981,6 +1993,10 @@ impl Run {
         }
         #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
         if self.state == "tab-switch" && !self.check_tab_switch(editor)? {
+            return Ok(false);
+        }
+        #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
+        if self.state == "tab-new" && !self.check_tab_new(editor)? {
             return Ok(false);
         }
         #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
@@ -4088,7 +4104,7 @@ impl Run {
             });
             if editor
                 .ui
-                .confirm_unsaved("UserSocialAccessChangedController.java", false)
+                .confirm_unsaved("UserSocialAccessChangedController.java")
                 != expected
             {
                 return Err(format!("Incorrect warning action for {label}"));
@@ -4796,7 +4812,7 @@ impl Run {
                 self.scratch = Some(temp);
             }
             #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
-            "path-open" => {}
+            "path-open" | "tab-new" => {}
             #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
             "navigation" => {
                 editor.jump_to_line(15);

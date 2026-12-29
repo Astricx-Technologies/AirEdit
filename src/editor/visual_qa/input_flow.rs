@@ -7,6 +7,37 @@ const BEFORE: &str = "fn location() {\n    let city = 東京;\n}\n";
 const AFTER: &str = "fn location() {\n    let city = दिल्ली;\n}\n";
 
 impl Run {
+    pub(super) fn check_paste_table(&mut self, editor: &mut Editor) -> Result<bool, String> {
+        const NOTES: &str = "Trip notes\n\tConfirm bookings\n\tCheck train times\n\n";
+        const TABLE: &str = "City\tNights\tRate\nKyoto\t3\t128\nTokyo\t2\t145";
+        // Exercise the post-paste notification without replacing the user's clipboard.
+        if self.review_step < 2 {
+            let text = if self.review_step == 0 { NOTES } else { TABLE };
+            let start = editor.document().buffer.len();
+            editor.document().buffer.replace(start..start, text);
+            editor.move_cursor(start + text.len() as i32);
+            editor.handle(Message::Pasted(
+                crate::multicursor::Origin::new(&editor.ui.editor, editor.ui.active_on_right()),
+                start,
+            ));
+            if editor.lens.is_some() != (self.review_step == 1) {
+                return Err("Expected a hint only for the spreadsheet paste".into());
+            }
+            self.review_step += 1;
+            self.issued_at = Instant::now();
+            return Ok(false);
+        }
+        if self.issued_at.elapsed() < Duration::from_millis(260) {
+            return Ok(false);
+        }
+        if editor.document().buffer.text() != format!("{NOTES}{TABLE}") || editor.lens.is_none() {
+            return Err("Missing table hint or changed pasted text".into());
+        }
+        capture_client(&mut editor.ui.window, &self.capture)?;
+        eprintln!("PASS notes stayed quiet and the table hint preserved both pastes");
+        Ok(true)
+    }
+
     pub(super) fn start_compare_input(&mut self, editor: &mut Editor) -> Result<(), String> {
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         for (name, text, style, step) in [

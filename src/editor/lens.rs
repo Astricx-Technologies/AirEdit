@@ -4,7 +4,10 @@ use crate::{
     multicursor::Origin,
     paste::{self, Kind},
     tools::{self, Output, Tool},
-    workbench::lens::{Card, Event},
+    workbench::{
+        delimited,
+        lens::{Card, Event},
+    },
 };
 use std::ops::Range;
 
@@ -31,11 +34,11 @@ fn detect(text: &str, manual: bool) -> Vec<(&'static str, Kind)> {
     if t.is_empty() {
         return vec![];
     }
-    let mut sample = t.len().min(4096);
-    while !t.is_char_boundary(sample) {
+    let mut sample = text.len().min(4096);
+    while !text.is_char_boundary(sample) {
         sample -= 1;
     }
-    let part = &t[..sample];
+    let part = &text[..sample];
     if t.starts_with(['{', '[']) && t.ends_with(['}', ']']) {
         return vec![
             ("JSON · 2 spaces", Kind::Builtin(Tool::JsonFormat)),
@@ -55,7 +58,17 @@ fn detect(text: &str, manual: bool) -> Vec<(&'static str, Kind)> {
     {
         return vec![("SQL", Kind::Builtin(Tool::SqlFormat))];
     }
-    if part.contains('\t') && part.contains('\n') {
+    // Keep leading tabs (indentation) and ignore a partial last row at
+    // the sample boundary. Explicit Data Lens remains permissive.
+    let rows = if sample < text.len() {
+        part.rsplit_once('\n').map_or("", |(rows, _)| rows)
+    } else {
+        part
+    };
+    if part.contains('\t')
+        && part.contains('\n')
+        && (manual || delimited::looks_like_table(rows, b'\t'))
+    {
         return vec![
             ("TSV → JSON rows", Kind::JsonRows),
             ("TSV → CSV", Kind::Csv),
@@ -63,12 +76,14 @@ fn detect(text: &str, manual: bool) -> Vec<(&'static str, Kind)> {
             ("TSV → JSON records", Kind::Json),
         ];
     }
-    if part
-        .lines()
-        .take(2)
-        .filter(|line| line.contains(','))
-        .count()
-        == 2
+    if !part.contains('\t')
+        && part
+            .lines()
+            .take(2)
+            .filter(|line| line.contains(','))
+            .count()
+            == 2
+        && (manual || delimited::looks_like_table(rows, b','))
     {
         return vec![("CSV → JSON", Kind::CsvRecords)];
     }
@@ -104,6 +119,19 @@ fn detect(text: &str, manual: bool) -> Vec<(&'static str, Kind)> {
         options.push(("Trim line ends", Kind::Builtin(Tool::TrimLines)));
     }
     options
+}
+
+fn suggestion_title(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Builtin(Tool::JsonFormat) => "JSON detected",
+        Kind::Builtin(Tool::XmlFormat) => "XML detected",
+        Kind::Builtin(Tool::SqlFormat) => "SQL detected",
+        Kind::JsonRows | Kind::Csv | Kind::Markdown | Kind::Json => "TSV detected",
+        Kind::CsvRecords => "CSV detected",
+        Kind::Local | Kind::Utc => "Timestamp detected",
+        Kind::Groups | Kind::Errors => "Log detected",
+        _ => "Data detected",
+    }
 }
 
 fn render(input: &str, mode: (&str, Kind)) -> Result<(String, String), String> {
@@ -187,7 +215,7 @@ impl Editor {
             || origin != self.lens_origin()
             || self.document().private
             || self.recorder.active
-            || self.ui.editor.w() < 420
+            || self.ui.editor.w() < Card::MIN_HINT_WIDTH
         {
             return;
         }
@@ -246,7 +274,7 @@ impl Editor {
         }
         self.lens_serial = self.lens_serial.wrapping_add(1);
         let token = self.lens_serial;
-        let label = modes[0].0.split(" · ").next().unwrap_or("Data");
+        let title = suggestion_title(modes[0].1);
         self.lens = Some(Lens {
             id: self.document().id,
             revision: self.document().buffer.revision(),
@@ -261,7 +289,7 @@ impl Editor {
         if manual {
             self.lens_request(token, Event::Preview);
         } else {
-            self.show_card(&format!("{label} detected"), Event::Preview, None);
+            self.show_card(title, Event::Preview, None);
         }
     }
     fn show_card(&mut self, title: &str, event: Event, content: Option<(&str, &str)>) {
@@ -430,6 +458,40 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pasted_notes_indentation_and_aligned_comments_are_not_tables() {
+        for input in [
+            "Notes\n\tFinish editing\n\tCheck tomorrow",
+            "\tfirst line\n\tsecond line\n",
+            "state=ready\t# sample\nmode=fast\t# example\n",
+            "let one = 1;\t// first\nlet two = 2;\t// second",
+            "Title\tNotes\nThis is one paragraph.\n",
+            "Hi, how are you?\nFine, thank you.",
+            "first\tsecond\none\ttwo\tthree",
+            "\"one\nline\"\tcolumn\n",
+        ] {
+            assert!(detect(input, false).is_empty(), "{input:?}");
+        }
+        // Ambiguous inputs can still be inspected explicitly.
+        assert!(matches!(
+            detect("\tfirst\n\tsecond", true)[0].1,
+            Kind::JsonRows
+        ));
+    }
+
+    #[test]
+    fn pasted_table_hints_name_the_source_and_keep_conversions_in_preview() {
+        let tsv = "city\tprice\tcurrency\r\n東京\t\tJPY\r\n\"New\tYork\"\t12\tUSD\r\n";
+        let modes = detect(tsv, false);
+        assert_eq!(suggestion_title(modes[0].1), "TSV detected");
+        assert!(matches!(modes[1].1, Kind::Csv));
+        let csv = "city,price\n\"Portland, OR\",19\n";
+        assert_eq!(suggestion_title(detect(csv, false)[0].1), "CSV detected");
+        let large = format!("name\tcount\ncat\t1\n{}", "猫".repeat(2048));
+        assert_eq!(suggestion_title(detect(&large, false)[0].1), "TSV detected");
+    }
+
     #[test]
     fn local_preview_preserves_data_and_only_offers_structured_pastes() {
         assert!(detect("ordinary prose", false).is_empty());

@@ -1,5 +1,28 @@
 # AirEdit release notes
 
+## 1.0.6
+
+### What changed
+
+- **New tabs** — Double-click empty space on the tab bar to open a new untitled file and start typing.
+- **Saving drafts** — Choose **Save** when closing an untitled file, then pick a name and location. **Cancel** keeps your changes open.
+- **Paste suggestions** — Indented notes and aligned comments are less likely to trigger a spreadsheet prompt. Shorter labels show the detected format. Preview a conversion before applying it, or use **Paste Special** for ambiguous data.
+- **Keyboard Shortcuts** — The heading, action buttons and shortcut list stay aligned as you switch sections in Settings. The selection highlight moves smoothly between rows.
+
+### Updating
+
+Choose **Check for Updates… → Download**. Save your work and quit AirEdit before installing. On macOS, drag AirEdit to Applications and replace the older copy.
+
+### Downloads
+
+| System | Choose a package | Installation guide |
+| --- | --- | --- |
+| macOS on Apple silicon | [DMG](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.6/AirEdit-macOS-arm64.dmg) | [macOS guide](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.6/AirEdit-macOS-Guide.pdf) |
+| Windows x64 | [Setup EXE](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.6/AirEdit-Windows-x64-Setup.exe) or [Portable ZIP](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.6/AirEdit-Windows-x64-Portable.zip) | [Windows guide](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.6/AirEdit-Windows-Guide.pdf) |
+| Linux x86-64 | [Debian package](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.6/AirEdit-Linux-amd64.deb) or [AppImage](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.6/AirEdit-Linux-x86_64.AppImage) | [Linux guide](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.6/AirEdit-Linux-Guide.pdf) |
+
+Compare your download against [SHA256SUMS.txt](https://github.com/Astricx-Technologies/AirEdit/releases/download/v1.0.6/SHA256SUMS.txt). Apple has not notarized this macOS build. The Windows packages are unsigned. Review the setup guide before opening your download.
+
 ## 1.0.5
 
 ### What changed

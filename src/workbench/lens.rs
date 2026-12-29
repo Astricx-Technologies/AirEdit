@@ -22,7 +22,13 @@ pub(crate) struct Card {
     last: (i32, i32, i32, i32),
 }
 
+const DISMISS_WIDTH: i32 = 76;
+const ACTION_WIDTH: i32 = 124;
+const ACTIONS_INSET: i32 = ACTION_WIDTH + 4 + DISMISS_WIDTH + 8;
+
 impl Card {
+    pub const MIN_HINT_WIDTH: i32 = 420;
+
     pub fn create(
         window: &Window,
         colors: &Colors,
@@ -66,7 +72,11 @@ impl Card {
                 (
                     x + 40,
                     y,
-                    if preview { w - 50 } else { (w - 281).max(1) },
+                    if preview {
+                        w - 50
+                    } else {
+                        (w - 46 - ACTIONS_INSET).max(1)
+                    },
                     44,
                 ),
                 Font::HelveticaBold,
@@ -126,7 +136,10 @@ impl Card {
             item
         };
         let option = (!option.is_empty()).then(|| {
-            let label = option.strip_prefix("JSON · ").unwrap_or(option);
+            let label = option
+                .strip_prefix("JSON · ")
+                .or_else(|| option.strip_prefix("TSV → "))
+                .unwrap_or(option);
             let mut choice = control(&format!("{label}  ⌄"), Event::Next, false);
             choice.set_tooltip("Try the next preview option");
             choice
@@ -161,6 +174,12 @@ impl Card {
     }
     pub fn place(&mut self, editor: &fltk::text::TextEditor, bounds: Option<(i32, i32, i32, i32)>) {
         let (left, top, width, height) = (editor.x(), editor.y(), editor.w(), editor.h());
+        // A split or a sidebar can narrow the editor while a hint is open.
+        if self.pad.is_none() && !self.receipt && width < Self::MIN_HINT_WIDTH {
+            self.group.hide();
+            self.last = Default::default();
+            return;
+        }
         let area = if self.pad.is_some() {
             let w = (width * 43 / 100).clamp(344, 620).min(width.max(1));
             bounds.unwrap_or((left + width - w, top, w, height))
@@ -201,8 +220,10 @@ impl Card {
                 option.resize(x + 12, y + h - 45, (w - 229).clamp(1, 166), 29);
             }
         } else {
-            self.primary.resize(x + w - 235, y + 8, 140, 30);
-            self.secondary.resize(x + w - 91, y + 8, 83, 30);
+            self.primary
+                .resize(x + w - ACTIONS_INSET, y + 8, ACTION_WIDTH, 30);
+            self.secondary
+                .resize(x + w - 8 - DISMISS_WIDTH, y + 8, DISMISS_WIDTH, 30);
         }
         if entering {
             self.group.show();

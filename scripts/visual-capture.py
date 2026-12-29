@@ -178,8 +178,11 @@ with tempfile.TemporaryDirectory(prefix="airedit-capture-") as temp:
                 "warning-duplicate": "PASS batch close retained the distinguishing project path and second edit",
                 "warning-long": "PASS folder-qualified save, wrapped detail, reverse Tab and Cancel",
                 "warning-private": "PASS private prompt exposed neither field text nor selection",
+                "tab-new": "PASS only double-clicking blank tab space opened a focused draft",
+                "paste-table": "PASS notes stayed quiet and the table hint preserved both pastes",
+                "section-cycle": "PASS shortcut alignment during slide, at rest and after click",
                 **{state: f"PASS modal keyboard, AppKit labels, safe dismissal and focus {state}"
-                   for state in ("prompt-keys", "warning-detail")},
+                   for state in ("prompt-keys", "warning-detail", "warning-untitled")},
                 **{name: "PASS New Review used current versions and retained the previous draft"
                    for name in ("merge-local", "merge-stale", "merge-compact-stale")},
                 **{f"compare-focus-{kind}": f"PASS compare-focus-{kind} checked"

@@ -1,7 +1,7 @@
 1 ICON "assets/app-icon/AirEdit.ico"
 1 VERSIONINFO
-FILEVERSION 1,0,5,0
-PRODUCTVERSION 1,0,5,0
+FILEVERSION 1,0,6,0
+PRODUCTVERSION 1,0,6,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -11,11 +11,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Astricx Technologies\0"
             VALUE "FileDescription", "AirEdit\0"
-            VALUE "FileVersion", "1.0.5\0"
+            VALUE "FileVersion", "1.0.6\0"
             VALUE "InternalName", "AirEdit\0"
             VALUE "OriginalFilename", "AirEdit.exe\0"
             VALUE "ProductName", "AirEdit\0"
-            VALUE "ProductVersion", "1.0.5\0"
+            VALUE "ProductVersion", "1.0.6\0"
         END
     END
     BLOCK "VarFileInfo"
