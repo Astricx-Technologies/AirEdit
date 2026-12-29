@@ -137,6 +137,7 @@ impl Pointer {
             })
             .collect();
         let pointer = self.clone();
+        let mut blank_click = false;
         group.super_handle_first(false);
         group.handle(move |strip, event| {
             #[cfg(all(target_os = "macos", feature = "desktop-qa"))]
@@ -170,8 +171,22 @@ impl Pointer {
             match event {
                 Event::Push => {
                     pointer.cancel(strip);
+                    let started_on_blank = std::mem::take(&mut blank_click);
                     let Some((id, pinned, close, _)) = hit(false) else {
-                        return false;
+                        if !app::event_inside_widget(strip)
+                            || app::event_mouse_button() != app::MouseButton::Left
+                            || popup::is_context(event)
+                        {
+                            return false;
+                        }
+                        // Both clicks must land on free space. Closing the last
+                        // visible tab can uncover blank space under the pointer.
+                        match app::event_clicks_num() {
+                            0 => blank_click = true,
+                            1 if started_on_blank => sender.send(Message::Do(Action::New)),
+                            _ => {}
+                        }
+                        return true;
                     };
                     if popup::is_context(event) {
                         sender.send(Message::TabMenu(id));

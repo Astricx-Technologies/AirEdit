@@ -95,6 +95,40 @@ pub(super) fn visit_rows(
     Ok(())
 }
 
+// Automatic paste hints need stronger evidence than a stray tab or comma.
+// Scan only the caller's short sample, using the same quoting rules as preview.
+pub(crate) fn looks_like_table(sample: &str, sep: u8) -> bool {
+    let mut columns = 0;
+    let mut populated = 0;
+    let result = visit_rows(sample, sep, 4096, 512, |_, _, _, cells| {
+        if cells.len() < 2 || (columns != 0 && cells.len() != columns) {
+            return Err("Inconsistent table shape".into());
+        }
+        let mut values = 0;
+        for span in cells.iter() {
+            let raw = sample[span.clone()].trim_end_matches('\r');
+            let value = raw.trim();
+            // Ordinary sentences tend to use comma-space. CSV-to-JSON
+            // also needs a name for every column in the first row.
+            if sep == b',' && columns == 0 && (value.is_empty() || raw != value) {
+                return Err("Ambiguous CSV header".into());
+            }
+            if value.starts_with("# ") || value.starts_with("//") {
+                return Err("Aligned comment".into());
+            }
+            if !value.is_empty() {
+                values += 1;
+            }
+        }
+        columns = cells.len();
+        if values >= 2 {
+            populated += 1;
+        }
+        Ok(())
+    });
+    result.is_ok() && populated >= 2
+}
+
 pub(crate) fn matrix(text: &str, sep: u8) -> Result<Vec<Vec<String>>, String> {
     rows(text, sep, 100_000).map(|rows| {
         rows.into_iter()

@@ -14,6 +14,7 @@ impl Run {
         if self.state == "prompt-keys"
             || self.state == "warning-detail"
             || self.state == "warning-private"
+            || self.state == "warning-untitled"
         {
             return self.check_dialog_keys(editor);
         }
@@ -150,7 +151,11 @@ impl Run {
         let case = self.state.clone();
         if case == "warning-private" {
             editor.new_private();
-            editor.document().buffer.replace(0..0, "private content");
+        } else if case == "warning-untitled" {
+            editor.new_tab();
+        }
+        if matches!(case.as_str(), "warning-private" | "warning-untitled") {
+            editor.document().buffer.replace(0..0, "draft content");
         }
         let mut pane = editor.ui.editor.clone();
         pane.take_focus().map_err(|e| e.to_string())?;
@@ -180,14 +185,17 @@ impl Run {
                     button(window, "Cancel")?;
                     native::review_return(window)
                 }
-                ("warning-private", false) => {
-                    let name = button(window, "Save As…")?;
-                    if name.contains("private content") || !name.contains("No recovery") {
-                        return Err("Private warning missing or showing content".into());
+                ("warning-private" | "warning-untitled", false) => {
+                    let name = button(window, "Save")?;
+                    if name.contains("draft content")
+                        || (case == "warning-private" && !name.contains("No recovery"))
+                        || (case == "warning-untitled" && !name.contains("Untitled"))
+                    {
+                        return Err("Draft warning missing its label or showing content".into());
                     }
                     tab(window, true)
                 }
-                ("warning-private", true) => {
+                ("warning-private" | "warning-untitled", true) => {
                     button(window, "Cancel")?;
                     native::review_key(window, "\u{1b}", 53, Flags::empty())
                 }
@@ -225,13 +233,12 @@ impl Run {
                     return Err("Enter on Cancel returned an edit".into());
                 }
             }
-            "warning-private" => {
+            "warning-private" | "warning-untitled" => {
                 let id = editor.document().id;
                 editor.close(editor.documents.len() - 1);
-                if editor.document().id != id
-                    || editor.document().buffer.text() != "private content"
+                if editor.document().id != id || editor.document().buffer.text() != "draft content"
                 {
-                    return Err("Escape lost the private draft".into());
+                    return Err("Escape lost the unsaved draft".into());
                 }
             }
             _ => {

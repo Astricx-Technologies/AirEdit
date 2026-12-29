@@ -177,11 +177,8 @@ impl Ui {
         )
     }
 
-    pub fn confirm_unsaved(&self, filename: &str, save_as: bool) -> SaveDecision {
-        let save = (
-            if save_as { "Save As…" } else { "Save" },
-            ButtonLook::Primary,
-        );
+    pub fn confirm_unsaved(&self, filename: &str) -> SaveDecision {
+        let save = ("Save", ButtonLook::Primary);
         let discard = ("Don’t Save", ButtonLook::Destructive);
         let cancel = ("Cancel", ButtonLook::Outline);
         let (buttons, default, destructive) = if cfg!(windows) {

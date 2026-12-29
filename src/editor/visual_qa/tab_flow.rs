@@ -195,6 +195,48 @@ impl Run {
         Ok(false)
     }
 
+    pub(super) fn check_tab_new(&mut self, editor: &mut Editor) -> Result<bool, String> {
+        if editor.ui.check_strip()? {
+            return Ok(false);
+        }
+        let window = &editor.ui.window;
+        let blank = (editor.ui.qa_tab_edges().1 - 20, 18);
+        match self.review_step {
+            0 => {
+                let tab = editor.ui.qa_tab_button(0).ok_or("Missing first tab")?;
+                let point = (tab.x() - 24, 18);
+                native::click(window, point)?;
+                native::click_count(window, point, 2)?;
+            }
+            1 => {
+                if editor.documents.len() != 5 {
+                    return Err("Double-click on an existing tab opened a draft".into());
+                }
+                native::click(window, blank)?;
+            }
+            2 => {
+                if editor.documents.len() != 5 {
+                    return Err("Single click opened a draft".into());
+                }
+                native::click_count(window, blank, 2)?;
+            }
+            3 => {
+                if editor.documents.len() != 6
+                    || editor.document().name != "Untitled"
+                    || editor.document().dirty()
+                    || !editor.ui.editor.has_focus()
+                {
+                    return Err("Blank strip double-click did not focus a new untitled tab".into());
+                }
+                eprintln!("PASS only double-clicking blank tab space opened a focused draft");
+                return Ok(true);
+            }
+            _ => unreachable!(),
+        }
+        self.review_step += 1;
+        Ok(false)
+    }
+
     // Deliver a single drag at the edge and hold it there across event-loop turns.
     // FLTK must keep the mouse even after the pressed slot has been recycled.
     pub(super) fn check_tab_drag(&mut self, editor: &mut Editor) -> Result<bool, String> {

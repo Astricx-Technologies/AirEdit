@@ -6,6 +6,8 @@ use std::cell::Cell;
 
 type ShortcutRow = (String, Control, Vec<&'static str>);
 const KEY_ROW: i32 = 32;
+const NAV_STEP: i32 = 37;
+const NAV_GAP: i32 = 4;
 const GLOBAL_KEY: &str = "Global scratchpad shortcut…";
 
 #[derive(Clone)]
@@ -958,17 +960,20 @@ pub(super) fn create(
             let track = marker.clone();
             button.draw(move |button| {
                 let p = palette.get();
-                let (x, y, w, h) = (button.x(), button.y(), button.w(), button.h());
+                let (x, y, w, h) = (button.x(), button.y(), button.w(), NAV_STEP - NAV_GAP);
                 let current = selected.get() == index;
                 d::set_draw_color(p.chrome);
-                d::draw_rectf(x, y, w, h);
+                d::draw_rectf(x, y, w, NAV_STEP);
                 if !current && appearance::hovered(button) {
                     d::set_draw_color(Color::color_average(p.focus, p.chrome, 0.55));
                     appearance::fill_rounded(x, y, w, h, 7);
                 }
-                let delta = ((track.get() - index as f32) * (h + 4) as f32).round() as i32;
-                if delta.abs() < h {
-                    d::push_clip(x, y, w, h);
+                // Paint across the inter-row gap too. Round the marker once in
+                // sidebar coordinates so adjacent clips share a single edge.
+                let delta =
+                    (track.get() * NAV_STEP as f32).round() as i32 - index as i32 * NAV_STEP;
+                if delta > -h && delta < NAV_STEP {
+                    d::push_clip(x, y, w, NAV_STEP);
                     d::set_draw_color(p.focus);
                     appearance::fill_rounded(x, y + delta, w, h, 7);
                     d::pop_clip();
@@ -1026,39 +1031,29 @@ pub(super) fn create(
                     let nav = nav.clone();
                     let mut view = scroll.clone();
                     let began = std::time::Instant::now();
-                    let mut page = if index == 0 {
-                        appearance.clone()
-                    } else {
-                        columns[index - 1].clone()
-                    };
                     let origin = scroll.x();
-                    let target = picked.clone();
                     app::add_timeout3(0., move |timer| {
-                        if page.was_deleted() || view.was_deleted() {
+                        if view.was_deleted() || token != revision.get() {
                             return;
                         }
-                        if token != revision.get() {
-                            if target.get() != index {
-                                page.set_pos(view.x() - view.xposition(), page.y());
-                            }
-                            return;
-                        }
-                        if target.get() != index
-                            || origin != view.x()
-                            || view.xposition() != 0
-                            || crate::motion::reduced()
-                        {
+                        if origin != view.x() || view.xposition() > 0 || crate::motion::reduced() {
                             highlight.set(index as f32);
                             appearance::redraw_region(&nav, 0);
-                            page.set_pos(view.x() - view.xposition(), page.y());
+                            if view.xposition() < 0 {
+                                view.scroll_to(0, view.yposition());
+                                view.redraw();
+                            }
                             return;
                         }
                         let fraction = crate::motion::spring(began.elapsed().as_secs_f32() / 0.19);
                         highlight.set(initial + (index as f32 - initial) * fraction);
                         appearance::redraw_region(&nav, 0);
                         let offset = (10. * (1. - fraction)).round() as i32;
-                        if page.x() != origin + offset {
-                            page.set_pos(origin + offset, page.y());
+                        // The title, action group and shortcut list are siblings.
+                        // Move the viewport contents together so FLTK never
+                        // interprets a single moving child as a scroll offset.
+                        if view.xposition() != -offset {
+                            view.scroll_to(-offset, view.yposition());
                             view.redraw();
                         }
                         if fraction < 1. {
@@ -1214,7 +1209,12 @@ pub(super) fn create(
             let width = if w > 730 { 197 } else { 176 };
             nav_surface.resize(x + 1, y + 32, width - 1, h - 26);
             for (index, item) in navigation.iter_mut().enumerate() {
-                item.resize(x + 9, y + 44 + index as i32 * 37, width - 18, 33);
+                item.resize(
+                    x + 9,
+                    y + 44 + index as i32 * NAV_STEP,
+                    width - 18,
+                    NAV_STEP,
+                );
             }
             let p = colors.get();
             viewport.set_color(p.paper);

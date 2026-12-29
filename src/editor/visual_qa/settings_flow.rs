@@ -266,8 +266,32 @@ impl Run {
                     control(page, "Open command palette").ok_or("Missing last shortcut command")?;
                 let list =
                     control(page, "Shortcut reference").ok_or("Missing shortcut reference")?;
+                // Check immediately after the navigation click, before another
+                // interaction can trigger a fresh layout and mask the offset.
+                if list.x() != last.x() + 12 || list.x() < x + 28 {
+                    return Err(format!(
+                        "Shortcut inset {} does not align with action inset {}",
+                        list.x() - x,
+                        last.x() - x
+                    ));
+                }
                 if !(8..=14).contains(&(list.y() - last.y() - last.h())) {
                     return Err("Shortcut gap".into());
+                }
+                if n == sequence.len() {
+                    // Observe the full slide before clicking unused header space.
+                    if self.issued_at.elapsed() < Duration::from_millis(250) {
+                        return Ok(false);
+                    }
+                    if list.x() != x + 28 {
+                        return Err("Shortcut panel did not settle at its normal inset".into());
+                    }
+                    native::click(&editor.ui.window, (x + w - 45, y + 22))?;
+                    native::render(&editor.ui.window)?;
+                    if list.x() != x + 28 || last.x() != x + 16 {
+                        return Err("Clicking outside the rows changed the shortcut inset".into());
+                    }
+                    eprintln!("PASS shortcut alignment during slide, at rest and after click");
                 }
                 if n == 1 {
                     let before = list.y();
@@ -284,6 +308,7 @@ impl Run {
             return Ok(true);
         }
         click_setting(editor, sequence[n].0)?;
+        self.issued_at = Instant::now();
         self.review_step += 1;
         Ok(false)
     }
