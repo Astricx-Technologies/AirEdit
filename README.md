@@ -1,6 +1,7 @@
 <p align="center"><img src="assets/app-icon/airedit-256.png" width="112" height="112" alt=""></p>
 <h1 align="center">AirEdit</h1>
 <p align="center">A lightweight, native text editor for macOS, Windows and Linux.</p>
+<p align="center"><a href="https://openmacapps.com/apps/airedit/"><img src="https://openmacapps.com/badge.svg" alt="Listed on OpenMacApps"></a></p>
 <p align="center">
   <a href="https://astricx.com/airedit/"><strong>Website</strong></a> ·
   <a href="https://github.com/Astricx-Technologies/AirEdit/releases"><strong>Releases</strong></a> ·
