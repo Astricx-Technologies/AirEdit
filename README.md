@@ -72,6 +72,11 @@ Open the command palette with **⇧⌘P** on macOS or **Ctrl+Shift+P** on Window
 
 Learn how to [compare CSV files by ID](https://astricx.com/airedit/compare-csv/) or [edit multiple files at once](https://astricx.com/airedit/edit-multiple-files/). Read the [full guide](docs/guide.md) for limits, encoding support, shortcut profiles, themes and recovery behavior.
 
+## Press and listings
+
+- [The Gadget Listings](https://gadgetlistings.com/blog/airedit-1-0-4-text-editor-file-comparison-data-lens-batch-editing-december-28) covers file comparison, batch editing and data previews in AirEdit 1.0.4.
+- [OpenMacApps](https://openmacapps.com/apps/airedit/) lists Mac compatibility and compares AirEdit with other open-source text editors.
+
 ## Build from source
 
 You need Rust 1.89 or newer, CMake 3.28 or newer and a native C++ toolchain. Install Xcode Command Line Tools on macOS. On Windows use [the x64 MinGW toolchain](docs/guide.md#windows-build). On Ubuntu 24.04 install the following packages alongside Rust.
